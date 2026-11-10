@@ -13,8 +13,8 @@ android {
         applicationId = "tw.hackathon.wuai"
         minSdk = 26          // Android 8.0
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         // 只打包手機用的 ARM 版本，APK 從約 110 MB 降到一半左右。
         // 要在電腦的 Android 模擬器（x86_64）上跑，請在清單加上 "x86_64"。
@@ -40,7 +40,7 @@ android {
 
     // 模型檔不要壓縮，LiteRT 才能直接記憶體對映讀取
     androidResources {
-        noCompress += "tflite"
+        noCompress += listOf("tflite", "onnx")
     }
 }
 
@@ -64,6 +64,9 @@ dependencies {
 
     // MediaPipe Tasks：Google 官方在 LiteRT（TensorFlow Lite）上的物件偵測介面
     implementation("com.google.mediapipe:tasks-vision:1.2.2")
+
+    // ONNX Runtime：在手機上跑 SegFormer 人行道分割（與 AI_race 網頁版同一個模型）
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.1")
 
     testImplementation("junit:junit:4.13.2")
 }
@@ -89,4 +92,24 @@ val downloadModel = tasks.register("downloadModel") {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadModel) }
+// SegFormer-B0（Cityscapes 19 類，int8 量化，約 4.4 MB）：與 AI_race 網頁版相同的模型與版本
+val segModelUrl =
+    "https://huggingface.co/Xenova/segformer-b0-finetuned-cityscapes-512-1024/resolve/18b12204d4c787afb8df24e49efc36a20d9f16d0/onnx/model_quantized.onnx"
+val segModelFile = file("src/main/assets/segformer_b0_cityscapes_q8.onnx")
+
+val downloadSegModel = tasks.register("downloadSegModel") {
+    description = "下載 SegFormer 人行道分割模型到 assets（已存在就略過）"
+    outputs.file(segModelFile)
+    onlyIf { !segModelFile.exists() }
+    doLast {
+        segModelFile.parentFile.mkdirs()
+        val tmp = File(segModelFile.parentFile, segModelFile.name + ".part")
+        URI(segModelUrl).toURL().openStream().use { input ->
+            tmp.outputStream().use { output -> input.copyTo(output) }
+        }
+        tmp.renameTo(segModelFile)
+        println("已下載模型：${segModelFile.absolutePath}（${segModelFile.length() / 1024} KB）")
+    }
+}
+
+tasks.named("preBuild") { dependsOn(downloadModel, downloadSegModel) }

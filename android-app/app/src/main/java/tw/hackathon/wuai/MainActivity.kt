@@ -6,9 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import tw.hackathon.wuai.ui.CameraPermissionGate
-import tw.hackathon.wuai.ui.ScanScreen
 import tw.hackathon.wuai.ui.theme.WuaiTheme
+import tw.hackathon.wuai.v2.ui.V2App
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,9 +18,8 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             WuaiTheme {
-                CameraPermissionGate {
-                    ScanScreen()
-                }
+                // v2：功能選單 → 鏡頭判斷／路線提醒／治理端；v1 障礙提醒保留為「快速掃描」
+                V2App()
             }
         }
     }

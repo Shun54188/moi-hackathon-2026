@@ -6,10 +6,12 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- v2：語音回答「好／不用」與手動回報類別（只在系統提問後聽一次） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!--
-      隱私：第一步完全不連網。即使某個套件宣告了網路權限，也在這裡移除，
-      確保影像不可能被上傳。下一步接「回報 API」時再拿掉這一行。
+      隱私：App 完全不連網（v2 的判斷模型都內建在 App 裡，共享路況是展示模式只存在手機）。
+      即使某個套件宣告了網路權限，也在這裡移除，確保影像不可能被上傳。之後接回報 API 時再拿掉這一行。
     -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 
@@ -47,6 +49,9 @@
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 </manifest>

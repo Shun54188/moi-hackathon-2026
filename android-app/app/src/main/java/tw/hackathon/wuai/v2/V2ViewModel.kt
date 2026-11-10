@@ -1,0 +1,943 @@
+package tw.hackathon.wuai.v2
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tw.hackathon.wuai.detect.MediaPipeObstacleDetector
+import tw.hackathon.wuai.detect.ObstacleDetector
+import tw.hackathon.wuai.judge.Analysis
+import tw.hackathon.wuai.judge.AnnotatedObstacle
+import tw.hackathon.wuai.judge.Annotate
+import tw.hackathon.wuai.judge.AnnotateStep
+import tw.hackathon.wuai.judge.Annotations
+import tw.hackathon.wuai.judge.Assessment
+import tw.hackathon.wuai.judge.Calibration
+import tw.hackathon.wuai.judge.Consent
+import tw.hackathon.wuai.judge.ConsentClassifier
+import tw.hackathon.wuai.judge.DemoScenes
+import tw.hackathon.wuai.judge.Grid
+import tw.hackathon.wuai.judge.GroundLabel
+import tw.hackathon.wuai.judge.ImageSize
+import tw.hackathon.wuai.judge.JudgeEngine
+import tw.hackathon.wuai.judge.JudgeParams
+import tw.hackathon.wuai.judge.JudgeStabilizer
+import tw.hackathon.wuai.judge.JudgeStatus
+import tw.hackathon.wuai.judge.LiveReport
+import tw.hackathon.wuai.judge.Mask
+import tw.hackathon.wuai.judge.ParamSettings
+import tw.hackathon.wuai.judge.Poly
+import tw.hackathon.wuai.judge.Profile
+import tw.hackathon.wuai.judge.Pt
+import tw.hackathon.wuai.judge.Reason
+import tw.hackathon.wuai.judge.Region
+import tw.hackathon.wuai.judge.RegionKind
+import tw.hackathon.wuai.judge.ScanInput
+import tw.hackathon.wuai.judge.SourceKind
+import tw.hackathon.wuai.judge.assessLiveScan
+import tw.hackathon.wuai.judge.reasonText
+import tw.hackathon.wuai.judge.scanRegion
+import tw.hackathon.wuai.judge.summarizeScan
+import tw.hackathon.wuai.road.EventSource
+import tw.hackathon.wuai.road.EventStatus
+import tw.hackathon.wuai.road.EventStore
+import tw.hackathon.wuai.road.NewReport
+import tw.hackathon.wuai.road.RoadEvent
+import tw.hackathon.wuai.road.RouteLogic
+import tw.hackathon.wuai.road.timeAgo
+import tw.hackathon.wuai.segment.SidewalkSegmenter
+import java.security.SecureRandom
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.hypot
+
+enum class Screen {
+    HUB, SOURCE, CALIBRATE, JUDGE, GRID, ANNOTATE, VIDEO, PARAMS,
+    MANUAL_REPORT, REPORT_SEND, ROUTE, ROUTE_ALT, ADMIN, HISTORY, SETTINGS, QUICK_SCAN,
+}
+
+enum class AnnotMode { VIEW, ANNOTATE }
+
+/** 一次 AI 掃描（給畫面畫色塊、給判斷用）。 */
+class ScanState(
+    val input: ScanInput,
+    val sidewalk: Mask?,
+    val painted: Boolean,
+    val region: Region,
+    val frameSec: Double?,
+    val calib: Calibration?,
+    val capturedAtMs: Long,
+)
+
+/** 畫面上顯示的判斷（即時鏡頭多一個「確認中」）。 */
+data class JudgeView(
+    val status: JudgeStatus,
+    val title: String,
+    val detail: String,
+    val origin: String,
+    val confirming: Boolean = false,
+)
+
+class ConsentDialog(val label: GroundLabel, val question: String, hint: String) {
+    var hint by mutableStateOf(hint)
+}
+
+sealed interface SendState {
+    data object Idle : SendState
+    data object Sending : SendState
+    data class Failed(val message: String) : SendState
+    data class Done(val event: RoadEvent) : SendState
+}
+
+class V2ViewModel(app: Application) : AndroidViewModel(app) {
+
+    val config = ConfigLoader.load(app)
+    val events = EventStore(config)
+    val voice = Voice(app)
+
+    // ── 導覽 ─────────────────────────────────────────────
+    val backStack = mutableStateListOf(Screen.HUB)
+    val screen: Screen get() = backStack.last()
+
+    fun go(s: Screen) {
+        if (backStack.last() != s) backStack.add(s)
+    }
+
+    fun back(): Boolean {
+        if (backStack.size <= 1) return false
+        val leaving = backStack.removeAt(backStack.lastIndex)
+        if (leaving == Screen.VIDEO || leaving == Screen.JUDGE) playing = false
+        return true
+    }
+
+    fun home() {
+        playing = false
+        backStack.clear()
+        backStack.add(Screen.HUB)
+    }
+
+    // ── 設定 ─────────────────────────────────────────────
+    var segmentIndex by mutableIntStateOf(0)
+    val segmentId: String get() = config.segments[segmentIndex].id
+    val segmentName: String get() = config.segments[segmentIndex].name
+    fun nextSegment() {
+        segmentIndex = (segmentIndex + 1) % config.segments.size
+        closeDialog()
+    }
+
+    var profileId by mutableStateOf(config.profiles.first().id)
+    val profile: Profile get() = config.profiles.firstOrNull { it.id == profileId } ?: config.profiles.first()
+
+    var settings by mutableStateOf(ParamSettings())
+        private set
+    private var userSettings: ParamSettings? = null
+
+    val params: JudgeParams get() = settings.resolve(profile, kind)
+
+    fun updateSettings(s: ParamSettings) {
+        settings = s
+        if (calibPts.size == 4) rebuildCalibration(quiet = true)
+        resetLive(if (liveConfirmed) Reason.LIVE_SCANNING else Reason.LIVE_CALIBRATION_REQUIRED)
+        reanalyze()
+    }
+
+    var voiceOn by mutableStateOf(true)
+    var boxesOn by mutableStateOf(false)
+        private set
+
+    fun toggleBoxes() {
+        boxesOn = !boxesOn
+        if (!boxesOn) detections = emptyList() else ensureDetector()
+        reanalyze()
+    }
+
+    // ── 畫面來源 ─────────────────────────────────────────
+    var kind by mutableStateOf<SourceKind?>(null)
+        private set
+    /** 照片、影片、示範畫面的目前畫面。 */
+    var frame by mutableStateOf<Bitmap?>(null)
+        private set
+    /** 即時鏡頭影像的尺寸（校正與換算座標用）。 */
+    var liveSize by mutableStateOf<ImageSize?>(null)
+        private set
+    @Volatile private var latestLive: Bitmap? = null
+    var demoKey by mutableStateOf(DemoScenes.Key.MIDDLE)
+
+    val imageSize: ImageSize?
+        get() = if (kind == SourceKind.LIVE) liveSize else frame?.let { ImageSize(it.width, it.height) }
+
+    private fun resetSource(k: SourceKind) {
+        playing = false
+        closeDialog()
+        userSettings?.let { if (k != SourceKind.DEMO) { settings = it; userSettings = null } }
+        kind = k
+        calibPts.clear()
+        calib = null
+        liveConfirmed = false
+        clearAnnotations()
+        scan = null
+        detections = emptyList()
+        analysis = null
+        judgeView = null
+        stabilizer.reset()
+        lastAlertAt = 0L
+        liveReport = null
+        scanStatus = "選擇照片、影片或開啟鏡頭後會自動掃描。"
+        video?.close()
+        video = null
+        mode = if (k == SourceKind.DEMO) AnnotMode.VIEW else AnnotMode.ANNOTATE
+    }
+
+    fun startLive() {
+        resetSource(SourceKind.LIVE)
+        profileId = "manual" // 即時判斷固定用手動輪椅 90 公分
+        frame = null
+        scanStatus = "完成校正並勾選量測條件後，開始掃描人行道。"
+        judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, Reason.LIVE_CALIBRATION_REQUIRED), "鏡頭掃描＋地面校正")
+        go(Screen.CALIBRATE)
+    }
+
+    fun startDemo(key: DemoScenes.Key) {
+        val saved = userSettings ?: settings
+        resetSource(SourceKind.DEMO)
+        userSettings = saved
+        demoKey = key
+        val scene = DemoScenes.build(key)
+        settings = settings.copy(
+            rectWidthCm = DemoScenes.RECT.widthCm, rectLengthCm = DemoScenes.RECT.lengthCm,
+            nearCm = DemoScenes.RECT.nearCm, edgeLeftCm = 0.0, edgeRightCm = 0.0, rangeCm = null,
+        )
+        frame = renderDemo(scene)
+        calibPts.addAll(DemoScenes.CALIB_PTS)
+        calib = scene.calibration
+        annotations = Annotations(
+            floor = scene.floor,
+            obstacles = scene.obstacles.map { AnnotatedObstacle(it.poly, it.category, it.label) },
+            occluders = scene.occluders,
+        )
+        scanStatus = "目前為內建示範，通行結果使用預設標註。"
+        reanalyze()
+        go(Screen.JUDGE)
+    }
+
+    fun openMedia(uri: Uri, isVideo: Boolean) {
+        viewModelScope.launch {
+            try {
+                if (isVideo) {
+                    val v = withContext(Dispatchers.IO) { VideoFrames(getApplication(), uri) }
+                    resetSource(SourceKind.VIDEO)
+                    video = v
+                    videoTime = 0.0
+                    frame = withContext(Dispatchers.IO) { v.frameAt(0.0) }
+                    scanStatus = "請先暫停在要判斷的畫面，完成地面校正。"
+                    go(Screen.VIDEO)
+                } else {
+                    val bmp = withContext(Dispatchers.IO) { loadImage(getApplication(), uri) } ?: error("無法讀取照片")
+                    resetSource(SourceKind.IMAGE)
+                    frame = bmp
+                    scanFrame(bmp, null)
+                    go(Screen.CALIBRATE)
+                }
+            } catch (t: Throwable) {
+                notice = "無法開啟：${t.message}"
+            }
+        }
+    }
+
+    /** CameraX 分析執行緒呼叫。 */
+    fun onLiveFrame(bmp: Bitmap) {
+        latestLive = bmp
+        val size = ImageSize(bmp.width, bmp.height)
+        if (liveSize != size) viewModelScope.launch { liveSize = size }
+        val now = System.currentTimeMillis()
+        if (kind == SourceKind.LIVE && calib != null && liveConfirmed && !scanBusy && now >= nextScanAt) {
+            scanBusy = true
+            viewModelScope.launch { scanFrame(bmp, null) }
+        }
+    }
+
+    // ── 地面校正 ─────────────────────────────────────────
+    val calibPts = mutableStateListOf<Pt>()
+    var calib by mutableStateOf<Calibration?>(null)
+        private set
+    var liveConfirmed by mutableStateOf(false)
+        private set
+
+    fun addCalibPoint(p: Pt) {
+        if (calibPts.size >= 4) { calibPts.clear(); calib = null }
+        calibPts.add(p)
+        if (calibPts.size == 4) rebuildCalibration(quiet = false)
+    }
+
+    fun undoCalibPoint() {
+        if (calibPts.isNotEmpty()) calibPts.removeAt(calibPts.lastIndex)
+        calib = null
+        liveConfirmed = false
+        resetLive(Reason.LIVE_CALIBRATION_REQUIRED)
+    }
+
+    fun clearCalibration() {
+        calibPts.clear()
+        calib = null
+        liveConfirmed = false
+        pendingPoly = null
+        resetLive(Reason.LIVE_CALIBRATION_REQUIRED)
+        reanalyze()
+    }
+
+    private fun rebuildCalibration(quiet: Boolean) {
+        val size = imageSize
+        calib = if (size != null && calibPts.size == 4) Calibration.make(calibPts.toList(), settings.rect, size) else null
+        if (calib == null && !quiet) {
+            notice = "校正失敗：請確認實際尺寸，並依近左、近右、遠右、遠左重點四角。"
+            calibPts.clear()
+        }
+        scan = scan?.takeIf { kind == SourceKind.IMAGE } // 校正改了，影片／鏡頭的掃描範圍也要重算
+        reanalyze()
+    }
+
+    fun toggleLiveConfirm() {
+        if (!liveConfirmed && calib == null) { notice = "請先完成四點地面校正。"; return }
+        liveConfirmed = !liveConfirmed
+        resetLive(if (liveConfirmed) Reason.LIVE_SCANNING else Reason.LIVE_CALIBRATION_REQUIRED)
+    }
+
+    val calibReady: Boolean get() = calib != null && (kind != SourceKind.LIVE || liveConfirmed)
+
+    fun finishCalibration() {
+        when (kind) {
+            SourceKind.VIDEO -> { back(); frame?.let { f -> viewModelScope.launch { scanFrame(f, videoTime) } } }
+            SourceKind.IMAGE -> { reanalyze(); backStack.removeAt(backStack.lastIndex); go(Screen.JUDGE) }
+            else -> { backStack.removeAt(backStack.lastIndex); go(Screen.JUDGE) }
+        }
+    }
+
+    // ── 人工標註 ─────────────────────────────────────────
+    var mode by mutableStateOf(AnnotMode.VIEW)
+    var annotations by mutableStateOf(Annotations())
+        private set
+    val draft = mutableStateListOf<Pt>()
+    var pendingPoly by mutableStateOf<Poly?>(null)
+        private set
+    var annotCategory by mutableStateOf("goods")
+    private var annotTime: Double? = null
+    var notice by mutableStateOf<String?>(null)
+
+    val annotStep: AnnotateStep get() = Annotate.step(calibPts.size, calib != null, pendingPoly != null)
+    val annotHint: String
+        get() = if (mode == AnnotMode.VIEW) "檢視模式：白線是候選動線、紅線是瓶頸截面。要校正或圈範圍，請按「標註」。"
+        else Annotate.hint(annotStep, calibPts.size, draft.size, kind == SourceKind.LIVE)
+
+    fun tapAnnotate(p: Pt) {
+        if (mode != AnnotMode.ANNOTATE) return
+        if (kind == SourceKind.VIDEO && playing) playing = false
+        when (annotStep) {
+            AnnotateStep.CALIB -> addCalibPoint(p)
+            AnnotateStep.CHOOSE -> notice = "請先選剛圈好的範圍是什麼，或按「復原一點」修改。"
+            AnnotateStep.DRAW -> {
+                if (kind == SourceKind.LIVE) { notice = "即時鏡頭持續變動。請用照片或暫停影片做人工標註。"; return }
+                if (kind == SourceKind.VIDEO) annotTime = videoTime
+                val w = imageSize?.width ?: 1000
+                if (draft.size >= 3 && hypot(draft[0].x - p.x, draft[0].y - p.y) < w * 0.02) { closeDraft(); return }
+                draft.add(p)
+            }
+        }
+    }
+
+    fun closeDraft() {
+        if (draft.size < 3) { notice = "至少要點 3 個點才能圍出範圍。"; return }
+        pendingPoly = draft.toList()
+        draft.clear()
+    }
+
+    fun chooseRegion(k: RegionKind) {
+        val poly = pendingPoly ?: return
+        annotations = when (k) {
+            RegionKind.OBSTACLE -> annotations.copy(
+                obstacles = annotations.obstacles + AnnotatedObstacle(poly, annotCategory, config.categoryName(annotCategory)),
+            )
+            RegionKind.OCCLUDER -> annotations.copy(occluders = annotations.occluders + listOf(poly))
+            RegionKind.FLOOR -> annotations.copy(floor = annotations.floor + listOf(poly))
+        }
+        pendingPoly = null
+        annotTime = if (kind == SourceKind.VIDEO) videoTime else null
+        notice = "已標為「${k.zh}」。可以繼續圈下一個範圍，或按「檢視」看結果。"
+        reanalyze()
+    }
+
+    fun undoAnnot() {
+        when (annotStep) {
+            AnnotateStep.CALIB -> undoCalibPoint()
+            AnnotateStep.CHOOSE -> { draft.addAll(pendingPoly.orEmpty()); pendingPoly = null }
+            AnnotateStep.DRAW -> if (draft.isNotEmpty()) draft.removeAt(draft.lastIndex)
+        }
+    }
+
+    fun clearAnnotations() {
+        annotations = Annotations()
+        draft.clear()
+        pendingPoly = null
+        annotTime = null
+        reanalyze()
+    }
+
+    private fun dropStaleAnnotations() {
+        val t = annotTime ?: return
+        if (kind == SourceKind.VIDEO && abs(videoTime - t) > 0.05) {
+            clearAnnotations()
+            notice = "畫面已改變，先前的人工標註只適用於當時的影格，已清除。"
+        }
+    }
+
+    // ── 影片 ─────────────────────────────────────────────
+    private var video: VideoFrames? = null
+    val videoDuration: Double get() = video?.durationSec ?: 0.0
+    var videoTime by mutableDoubleStateOf(0.0)
+        private set
+    var jumpSec by mutableDoubleStateOf(5.0)
+    private var playJob: Job? = null
+    private val playingState = mutableStateOf(false)
+    var playing: Boolean
+        get() = playingState.value
+        set(value) {
+            val was = playingState.value
+            playingState.value = value
+            if (value) startPlayback() else if (was) { playJob?.cancel(); reanalyze() }
+        }
+
+    private fun startPlayback() {
+        playJob?.cancel()
+        dropStaleAnnotations()
+        playJob = viewModelScope.launch {
+            var last = System.currentTimeMillis()
+            while (isActive && playing) {
+                val v = video ?: break
+                val now = System.currentTimeMillis()
+                val t = (videoTime + (now - last) / 1000.0).coerceAtMost(v.durationSec)
+                last = now
+                val bmp = withContext(Dispatchers.IO) { v.frameAt(t) }
+                videoTime = t
+                if (bmp != null) frame = bmp
+                if (bmp != null && !scanBusy && now >= nextScanAt) {
+                    scanBusy = true
+                    launch { scanFrame(bmp, t) }
+                }
+                if (t >= v.durationSec) { playing = false; break }
+                delay(120)
+            }
+        }
+    }
+
+    fun seekBy(deltaSec: Double) = seekTo(videoTime + deltaSec)
+
+    fun seekTo(sec: Double) {
+        val v = video ?: return
+        playing = false
+        val t = sec.coerceIn(0.0, v.durationSec)
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.IO) { v.frameAt(t) }
+            videoTime = t
+            if (bmp != null) frame = bmp
+            scan = null
+            stabilizer.reset()
+            closeDialog()
+            dropStaleAnnotations()
+            bmp?.let { scanFrame(it, t) }
+        }
+    }
+
+    /** 「85」或「1:25」→ 秒。 */
+    fun parseTime(text: String): Double? {
+        val t = text.trim()
+        if (t.isEmpty()) return null
+        val parts = t.split(":", "：")
+        return try {
+            if (parts.size == 1) parts[0].toDouble() else parts[0].toDouble() * 60 + parts[1].toDouble()
+        } catch (_: NumberFormatException) { null }
+    }
+
+    // ── AI 掃描與判斷 ────────────────────────────────────
+    private val segExecutor = Executors.newSingleThreadExecutor()
+    private val segDispatcher = segExecutor.asCoroutineDispatcher()
+    private var segmenter: SidewalkSegmenter? = null
+    private var detector: ObstacleDetector? = null
+    @Volatile private var scanBusy = false
+    @Volatile private var nextScanAt = 0L
+
+    var scan by mutableStateOf<ScanState?>(null)
+        private set
+    var scanStatus by mutableStateOf("選擇照片、影片或開啟鏡頭後會自動掃描。")
+        private set
+    var detections by mutableStateOf<List<Poly>>(emptyList())
+        private set
+    var analysis by mutableStateOf<Analysis?>(null)
+        private set
+    var grid by mutableStateOf<Grid?>(null)
+        private set
+    var judgeView by mutableStateOf<JudgeView?>(null)
+        private set
+    private var liveReport: LiveReport? = null
+    private val stabilizer = JudgeStabilizer()
+    private var lastAlertAt = 0L
+    private var judgedScan: ScanState? = null
+
+    private fun ensureDetector() {
+        if (detector != null) return
+        viewModelScope.launch(segDispatcher) {
+            try { detector = MediaPipeObstacleDetector(getApplication()) } catch (t: Throwable) {
+                withContext(Dispatchers.Main) { notice = "物件框模型載入失敗：${t.message}"; boxesOn = false }
+            }
+        }
+    }
+
+    fun rescan() {
+        nextScanAt = 0
+        val f = if (kind == SourceKind.LIVE) latestLive else frame
+        if (f != null && !scanBusy) {
+            scanBusy = true
+            viewModelScope.launch { scanFrame(f, if (kind == SourceKind.VIDEO) videoTime else null) }
+        }
+    }
+
+    private suspend fun scanFrame(bmp: Bitmap, frameSec: Double?) {
+        val k = kind ?: return
+        if (k == SourceKind.DEMO) { scanBusy = false; return }
+        val c = calib
+        val region = scanRegion(k, bmp.width, bmp.height, c)
+        if (region == null) {
+            scanStatus = "校正範圍沒有落在前方 4 公尺內的可見路面，請重做地面校正。"
+            scanBusy = false
+            return
+        }
+        if (scan == null) scanStatus = if (segmenter == null) "正在載入模型並掃描人行道…" else "正在掃描人行道…"
+        try {
+            val (state, boxes) = withContext(segDispatcher) {
+                val seg = segmenter ?: SidewalkSegmenter(getApplication()).also { segmenter = it }
+                val r = seg.segment(bmp, region)
+                val summary = summarizeScan(r.labels, r.pixels, nearOnly = k == SourceKind.VIDEO || k == SourceKind.LIVE)
+                val st = ScanState(
+                    ScanInput(r.labels, summary.sidewalk, summary.painted, region),
+                    summary.sidewalk, summary.painted, region, frameSec, c, System.currentTimeMillis(),
+                )
+                val boxes = if (boxesOn) detector?.let { d ->
+                    d.detect(bmp, System.currentTimeMillis()).map { o ->
+                        val b = o.box
+                        val l = b.left * bmp.width; val t = b.top * bmp.height
+                        val rr = b.right * bmp.width; val bb = b.bottom * bmp.height
+                        listOf(Pt(l.toDouble(), t.toDouble()), Pt(rr.toDouble(), t.toDouble()), Pt(rr.toDouble(), bb.toDouble()), Pt(l.toDouble(), bb.toDouble()))
+                    }
+                }.orEmpty() else emptyList()
+                describe(k, st, summary.possibleObstacles, frameSec)
+                st to boxes
+            }
+            if (kind != k || calib !== c) return // 期間換了來源或校正
+            scan = state
+            detections = boxes
+            if (k == SourceKind.LIVE) handleLiveScan(state) else reanalyze()
+        } catch (t: Throwable) {
+            Log.w(TAG, "掃描失敗", t)
+            scanStatus = "人行道掃描失敗，請按「重新掃描」。（${t.message}）"
+        } finally {
+            scanBusy = false
+            nextScanAt = System.currentTimeMillis() + 1500
+        }
+    }
+
+    private fun describe(k: SourceKind, s: ScanState, possible: List<String>, sec: Double?) {
+        val scene = when {
+            s.painted -> "已標示疑似藍綠色人行標線區（白色斜線），路面用途待確認。"
+            s.sidewalk != null -> "已標示可見的人行道（白色點）。"
+            else -> "這一格未標出可信的人行道色塊。通行判斷請看結果。"
+        }
+        val time = if (k == SourceKind.VIDEO && sec != null) "影片 %.1f 秒。".format(sec) else ""
+        val scope = when {
+            k != SourceKind.VIDEO && k != SourceKind.LIVE -> ""
+            s.region.endCm == null -> "範圍：畫面近端（尚未校正距離）。"
+            else -> "範圍：校正區內，最遠前方 %.1f 公尺。".format(s.region.endCm / 100)
+        }
+        val obs = if (possible.isNotEmpty()) "疑似靠近人行道的物體：${possible.joinToString("、")}。" else ""
+        viewModelScope.launch { scanStatus = "掃描完成。$time$scope$scene$obs" }
+    }
+
+    private fun resetLive(reason: Reason) {
+        liveReport = null
+        if (kind != SourceKind.LIVE) return
+        closeDialog()
+        grid = null
+        judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, reason), "鏡頭掃描＋地面校正")
+    }
+
+    private fun handleLiveScan(s: ScanState) {
+        val c = calib ?: return
+        if (!liveConfirmed) return
+        val p = params
+        val la = assessLiveScan(s.input, c, p)
+        val report = LiveReport.update(liveReport, la.result.status)
+        liveReport = report
+        grid = la.grid
+        val origin = "鏡頭掃描＋地面校正"
+        if (la.result.status == JudgeStatus.BLOCKED && report.blocked < 3) {
+            judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, Reason.LIVE_CONFIRMING_BLOCK), origin)
+                .copy(title = "確認中（${report.blocked}/3 影格）", confirming = true)
+            return
+        }
+        analysis = Analysis(la.grid, la.result, origin, listOfNotNull(la.obstacle?.let { GroundLabel(null, it.label, it.category, true) }))
+        judgeView = viewOf(la.result, origin, la.obstacle?.label)
+        if (report.clear >= 2 && dialog != null) closeDialog()
+        if (report.shouldPrompt) {
+            if (pendingReport != null) { liveReport = report.copy(prompted = false); return }
+            askReport(GroundLabel(null, la.obstacle?.label, la.obstacle?.category ?: "other", fromModel = true))
+        }
+    }
+
+    /** 照片、影片、示範畫面：重新判斷目前畫面。 */
+    fun reanalyze() {
+        val k = kind ?: return
+        if (k == SourceKind.LIVE) return
+        val s = currentScan()
+        val a = JudgeEngine.analyze(
+            k, calib, params, s?.input, s?.frameSec, annotations,
+            if (boxesOn) detections else emptyList(),
+        )
+        analysis = a
+        grid = a.grid
+        val label = a.labels.firstOrNull()?.label
+        judgeView = viewOf(a.result, a.origin, label)
+        val dynamic = k == SourceKind.VIDEO && playing
+        if (!dynamic || (s != null && s !== judgedScan)) {
+            judgedScan = s
+            val (prev, stable) = stabilizer.offer(a.result.status, dynamic)
+            if (a.result.status != JudgeStatus.BLOCKED && dialog != null) closeDialog()
+            val now = System.currentTimeMillis()
+            if (stable == JudgeStatus.BLOCKED && prev != JudgeStatus.BLOCKED && now - lastAlertAt > 15_000) {
+                lastAlertAt = now
+                askReport(JudgeEngine.nearestLabel(a.labels, a.result.bottleneck?.yCm))
+            }
+        } else if (s == null) {
+            stabilizer.reset()
+            closeDialog()
+        }
+    }
+
+    private fun currentScan(): ScanState? {
+        val s = scan ?: return null
+        return when (kind) {
+            SourceKind.IMAGE -> s
+            SourceKind.VIDEO -> {
+                val limit = if (playing) 4.0 else 0.05
+                if (s.calib === calib && s.frameSec != null && abs(videoTime - s.frameSec) < limit) s else null
+            }
+            else -> null
+        }
+    }
+
+    private fun viewOf(r: Assessment, origin: String, label: String? = null): JudgeView {
+        val detail = when {
+            r.status == JudgeStatus.BLOCKED && label != null -> "前方有$label，" + r.reasonText(params.requiredCm)
+            r.status == JudgeStatus.CANDIDATE -> r.reason.zh + "。只描述已校正的前方一小段，請繼續留意路況。"
+            else -> r.reasonText(params.requiredCm)
+        }
+        return JudgeView(r.status, r.status.zh, detail, origin)
+    }
+
+    // ── 回報 ─────────────────────────────────────────────
+    var dialog by mutableStateOf<ConsentDialog?>(null)
+        private set
+    var pendingReport by mutableStateOf<NewReport?>(null)
+        private set
+    var sendState by mutableStateOf<SendState>(SendState.Idle)
+        private set
+    var reportMsg by mutableStateOf<String?>(null)
+    private var consentJob: Job? = null
+
+    private fun askReport(lab: GroundLabel) {
+        if (dialog != null || pendingReport != null) return
+        val q = (if (lab.label != null) "前方有${lab.label}，通行空間不足。" else "前方輪椅通行空間不足。") + "要回報這個路段嗎？"
+        val d = ConsentDialog(lab, q, if (voiceOn && voice.canListen) "" else "請按「回報」或「不用」。")
+        dialog = d
+        vibrate()
+        if (!voiceOn) return
+        consentJob = viewModelScope.launch {
+            voice.say(q)
+            listenConsent(d, 2)
+        }
+    }
+
+    private suspend fun listenConsent(d: ConsentDialog, tries: Int) {
+        if (dialog !== d) return
+        if (!voice.canListen) {
+            d.hint = if (!voice.hasMicPermission()) "沒有麥克風權限，請按按鈕回答。" else "這支手機不支援語音聆聽，請按按鈕。"
+            return
+        }
+        d.hint = "聆聽中…請說「好」或「不用」"
+        val heard = voice.listenOnce(6000)
+        if (dialog !== d) return
+        d.hint = if (heard.isNotEmpty()) "聽到：「$heard」" else "沒有聽到回答"
+        when (ConsentClassifier.classify(heard)) {
+            Consent.YES -> return confirmReport("語音同意")
+            Consent.NO -> return declineReport()
+            Consent.UNCLEAR -> Unit
+        }
+        if (tries > 1) {
+            voice.say("抱歉，沒有聽清楚。要回報嗎？請說好，或是不用。")
+            return listenConsent(d, tries - 1)
+        }
+        d.hint += "。沒有聽清楚，請按按鈕。"
+        voice.say("請按畫面上的按鈕。")
+    }
+
+    fun closeDialog() {
+        consentJob?.cancel()
+        voice.stop()
+        dialog = null
+    }
+
+    fun confirmReport(how: String) {
+        val lab = dialog?.label ?: return
+        closeDialog()
+        val source = if (lab.fromModel) EventSource.AUTO else EventSource.TRIGGER
+        submitReport(
+            lab.category, source,
+            "${if (lab.label != null) lab.label + "縮窄通道，" else ""}輪椅通行空間不足（$how；${if (source == EventSource.AUTO) "鏡頭與地面校正推估" else "人工標註"}）",
+        )
+    }
+
+    fun declineReport() {
+        closeDialog()
+        reportMsg = "好的，不回報。"
+        if (voiceOn) viewModelScope.launch { voice.say("好的，不回報。") }
+    }
+
+    // 手動回報
+    var manualHint by mutableStateOf<String?>(null)
+        private set
+    var manualHeardCategory by mutableStateOf<String?>(null)
+        private set
+    private var manualJob: Job? = null
+
+    fun openManualReport() {
+        if (pendingReport != null) { notice = "請先完成或結束上一筆回報。"; go(Screen.REPORT_SEND); return }
+        manualHint = null
+        manualHeardCategory = null
+        go(Screen.MANUAL_REPORT)
+        if (voiceOn) listenManual()
+    }
+
+    fun listenManual() {
+        manualJob?.cancel()
+        manualJob = viewModelScope.launch {
+            voice.say("要回報什麼？例如機車、雜物、招牌，或是落差。")
+            if (!voice.canListen) {
+                manualHint = if (!voice.hasMicPermission()) "沒有麥克風權限，請按下方按鈕選擇。" else null
+                return@launch
+            }
+            manualHint = "聆聽中…"
+            val heard = voice.listenOnce(6000)
+            val cat = ConsentClassifier.categoryOf(heard)
+            manualHeardCategory = cat
+            manualHint = when {
+                cat != null -> "聽到「$heard」。若要回報${config.categoryName(cat)}，請按下對應按鈕。"
+                heard.isNotEmpty() -> "聽到：「$heard」，請按下方按鈕選擇。"
+                else -> "沒有聽到，請按下方按鈕選擇。"
+            }
+        }
+    }
+
+    fun manualReport(category: String) {
+        manualJob?.cancel()
+        voice.stop()
+        submitReport(category, EventSource.MANUAL, "使用者手動回報：${config.categoryName(category)}（按鈕）")
+    }
+
+    private fun submitReport(category: String, source: EventSource, summary: String) {
+        if (pendingReport != null) { notice = "請先完成或結束上一筆回報。"; return }
+        pendingReport = NewReport(newId(), segmentId, category, source, summary, System.currentTimeMillis())
+        go(Screen.REPORT_SEND)
+        sendPending()
+    }
+
+    fun sendPending() {
+        val ev = pendingReport ?: return
+        if (sendState == SendState.Sending) return
+        sendState = SendState.Sending
+        viewModelScope.launch {
+            try {
+                val saved = withContext(Dispatchers.Default) { events.create(ev).event }
+                pendingReport = null
+                sendState = SendState.Done(saved)
+                reportMsg = "已回報：${config.segmentName(saved.segmentId)}，狀態「${saved.status.zh}」。"
+                if (voiceOn) voice.say("已回報，目前狀態是${saved.status.zh}。")
+            } catch (t: Throwable) {
+                sendState = SendState.Failed(t.message ?: "未知錯誤")
+                if (voiceOn) voice.say("回報沒有送出，請按重新送出。")
+            }
+        }
+    }
+
+    fun discardReport() {
+        if (sendState == SendState.Sending || pendingReport == null) return
+        pendingReport = null
+        sendState = SendState.Idle
+        notice = "已結束這筆待送回報。"
+    }
+
+    private fun newId(): String {
+        val b = ByteArray(12)
+        SecureRandom().nextBytes(b)
+        return "ev_" + b.joinToString("") { "%02x".format(it) }
+    }
+
+    // ── 路線提醒（使用者 B）──────────────────────────────
+    var routeId by mutableStateOf(config.routes.first().id)
+        private set
+    var routeMsg by mutableStateOf<String?>(null)
+        private set
+    var routeExpiredMsg by mutableStateOf<String?>(null)
+        private set
+    var routeHasReports by mutableStateOf(false)
+        private set
+    var routeActionsVisible by mutableStateOf(false)
+        private set
+    var routeAltMsg by mutableStateOf<String?>(null)
+        private set
+    var switchedTo by mutableStateOf<tw.hackathon.wuai.road.Route?>(null)
+        private set
+    private val seen = HashSet<String>()
+    private var watchJob: Job? = null
+    var watch by mutableStateOf(false)
+        private set
+
+    fun nextRoute() {
+        val i = config.routes.indexOfFirst { it.id == routeId }
+        selectRoute(config.routes[(i + 1) % config.routes.size].id)
+    }
+
+    private fun selectRoute(id: String) {
+        routeId = id
+        seen.clear()
+        routeMsg = null
+        routeExpiredMsg = null
+        routeAltMsg = null
+        routeActionsVisible = false
+    }
+
+    fun checkRoute(fromWatch: Boolean = false) {
+        if (!fromWatch) { routeAltMsg = null; seen.clear() }
+        val route = config.route(routeId) ?: return
+        val now = System.currentTimeMillis()
+        val c = RouteLogic.check(route, events.list(), now)
+        val fresh = c.active.filter { it.id !in seen }
+        routeMsg = RouteLogic.summaryText(config, c, now)
+        routeExpiredMsg = RouteLogic.expiredText(c)
+        routeHasReports = c.active.isNotEmpty()
+        if (c.active.isNotEmpty()) {
+            c.active.forEach { seen += it.id }
+            if (!fromWatch || fresh.isNotEmpty()) {
+                routeActionsVisible = true
+                if (voiceOn) viewModelScope.launch { voice.say("目前路線有路障回報，要看替代路線嗎？") }
+            }
+        } else {
+            routeActionsVisible = false
+        }
+    }
+
+    fun toggleWatch() {
+        watch = !watch
+        watchJob?.cancel()
+        if (watch) {
+            checkRoute()
+            watchJob = viewModelScope.launch {
+                while (isActive) { delay(5000); checkRoute(fromWatch = true) }
+            }
+        }
+    }
+
+    fun keepRoute() {
+        routeActionsVisible = false
+        routeAltMsg = "維持原路線。接近回報路段時請留意。"
+    }
+
+    fun tryAlternative() {
+        val now = System.currentTimeMillis()
+        val text: String
+        when (val alt = RouteLogic.alternative(config, routeId, events.list(), now)) {
+            RouteLogic.Alternative.NoneWalked -> text = "目前沒有事先走查過的替代路線，無法確認。"
+            RouteLogic.Alternative.AltHasReports -> text = "替代路線仍有有效或過期的路障回報，路況待確認。仍維持目前路線。"
+            is RouteLogic.Alternative.Switched -> {
+                selectRoute(alt.route.id)
+                switchedTo = alt.route
+                val ago = timeAgo(alt.route.checkedAtMs, now)
+                if (voiceOn) viewModelScope.launch { voice.say("已切換到${alt.route.name}，最近走查時間$ago。") }
+                checkRoute(fromWatch = true)
+                go(Screen.ROUTE_ALT)
+                return
+            }
+        }
+        routeAltMsg = text
+        if (voiceOn) viewModelScope.launch { voice.say(text) }
+    }
+
+    // ── 治理端 ───────────────────────────────────────────
+    var eventsVersion by mutableIntStateOf(0)
+        private set
+    var nowMs by mutableLongStateOf(System.currentTimeMillis())
+        private set
+
+    fun setEventStatus(id: String, status: EventStatus) {
+        try { events.setStatus(id, status) } catch (t: Throwable) { notice = "更新失敗：${t.message}" }
+    }
+
+    // ── 其他 ─────────────────────────────────────────────
+    private fun vibrate() {
+        val ctx = getApplication<Application>()
+        val v: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION") ctx.getSystemService(Vibrator::class.java)
+        }
+        if (v?.hasVibrator() == true) v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 200, 120, 200), -1))
+    }
+
+    init {
+        events.addListener { viewModelScope.launch { eventsVersion++ } }
+        viewModelScope.launch {
+            while (isActive) { delay(30_000); nowMs = System.currentTimeMillis() }
+        }
+    }
+
+    override fun onCleared() {
+        watchJob?.cancel()
+        playJob?.cancel()
+        voice.shutdown()
+        video?.close()
+        segExecutor.execute {
+            segmenter?.close()
+            detector?.close()
+        }
+        segExecutor.shutdown()
+    }
+
+    private companion object {
+        const val TAG = "V2ViewModel"
+    }
+}

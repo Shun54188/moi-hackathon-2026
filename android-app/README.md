@@ -1,11 +1,35 @@
-# 無礙智瞳 Android App｜第一版 v1.0.0
+# 無礙智瞳 Android App｜v2.0.0
 
-開啟 App 後，先允許相機權限，接著會看到全螢幕的後鏡頭畫面。App 每一幀都會辨識物件，並判斷物件在不在「行進範圍」內。狀態會用上方大字、震動和語音告訴使用者。畫面下方另有試用工具，可以記錄每次測試的結果，匯出成 CSV。
+v2 的目標是涵蓋 [AI_race 網頁原型 v0.3.3](https://robert881125.github.io/AI_race/) 的全部功能，畫面依設計畫布 ④～⑥ 列（8-0～9-5）製作。v1 的障礙提醒保留在功能選單的「快速掃描」。
 
 > **狀態（2026-11-10）**
-> - 已在電腦上用 Android Studio 內建的 JDK 和 SDK 編譯成功，APK 約 49 MB。
-> - 32 個單元測試全部通過，Android Lint 沒有錯誤。
-> - **還沒裝到實機測試過**，請照 §4 裝到手機上確認。
+> - 已在電腦上編譯成功，APK 約 110 MB（含兩個辨識模型與 ONNX Runtime）。
+> - **65 個單元測試全部通過**，其中判斷邏輯的測試案例是從 AI_race 的測試原樣移植，兩版應得到相同結果。Android Lint 沒有錯誤。
+> - **還沒裝到實機測試過**：相機、SegFormer 模型速度、語音辨識都要在手機上確認，請照 §4 安裝。
+
+## 0. v2 新功能（對照 AI_race）
+
+| 設計畫面 | 功能 | 程式 |
+|---|---|---|
+| 8-0 功能選單 | 鏡頭判斷（使用者 A）／路線提醒（使用者 B）／治理端／快速掃描（v1）／我的紀錄／設定；展示模式說明 | `v2/ui/JudgeScreens.kt` HubScreen |
+| 8-1 選路段與畫面來源 | 路段、行動方式與門檻、開啟鏡頭、影片或照片、4 種示範畫面 | SourceScreen |
+| 8-2 地面四點校正 | 依序點近左→近右→遠右→遠左；即時鏡頭需勾選量測條件 | CalibrateScreen、`judge/Homography.kt` |
+| 8-3 人行道掃描＋通行判斷 | SegFormer 掃描前方 4 公尺內人行道；有候選動線／通行空間不足／無法確認；連續 3 影格受阻才詢問回報；語音回答「好／不用」 | JudgeScreen、`judge/SidewalkScan.kt`、`segment/` |
+| 8-4 俯視格網 | 地面格網、候選動線、瓶頸截面、判斷依據 | GridScreen、`judge/Passability.kt` |
+| 8-5 標註修正 | 檢視／標註；可用地面、障礙物＋類別、看不清楚；完成範圍、復原、重新校正、清除 | AnnotateScreen |
+| 8-6 影片播放與跳轉 | 播放、進度、跳 0.5 秒～1 分鐘、從指定時間播放；播放中 4 次 3 次相同才穩定 | VideoScreen |
+| 8-7 校正與進階參數 | 11 項參數（－／＋ 按鈕）、物件框、語音、清除校正 | ParamsScreen、`judge/JudgeParams.kt` |
+| 9-1 我要回報 | 7 種類別與有效時間；語音提示類別（仍要按按鈕） | `v2/ui/RoadScreens.kt` ManualReportScreen |
+| 9-2 回報送出狀態 | 送出中／失敗（重新送出不重複建立）／已回報 | ReportSendScreen |
+| 9-3 路線提醒 | 路線地圖（OpenStreetMap 線形）、出發前檢查、過期筆數、行進中每 5 秒更新 | RouteScreen、`road/RoadData.kt` |
+| 9-4 替代路線 | 只切換到走查過且沒有回報的路線，顯示最近走查時間 | RouteAltScreen |
+| 9-5 治理端 | 事件地圖、歷程、現地確認／已排除、過期標示 | AdminScreen |
+
+和 AI_race 不同的地方：
+- **不需要網路**：SegFormer 模型在編譯時下載、包進 App，用 ONNX Runtime 在手機上跑；地圖直接用 `config.json` 的路段線形畫，不載入網路地圖。
+- **共享路況是展示模式**：事件只存在這支手機的記憶體（等同 AI_race 公開版），App 關掉就清空。之後接 `server.py` 才能兩支手機共用。
+- **顏色**：沿用設計原則，不用綠色。人行道用白色點、疑似標線用白色斜線、掃描範圍用白色四角框。
+- 路段、動線、走查時間、障礙類別都在 `app/src/main/assets/config.json`，格式與 AI_race 相同，試跑前依場地修改。
 
 ---
 
@@ -96,7 +120,35 @@ CameraX ImageAnalysis（640×480，只保留最新一幀）
 
 ---
 
+### v2 新增的程式
+
+```
+app/src/main/
+├─ assets/config.json                 路段（含 OSM 線形）、動線、走查時間、障礙類別、行動方式
+├─ assets/segformer_b0_cityscapes_q8.onnx   ← 人行道分割模型（第一次編譯自動下載，約 4.4 MB）
+└─ java/tw/hackathon/wuai/
+   ├─ judge/        【通行判斷】純 Kotlin，移植自 AI_race
+   │  ├─ Homography.kt     四點校正、影像 ↔ 地面公分
+   │  ├─ Passability.kt    地面格網、找連續動線、瓶頸、三種結果
+   │  ├─ SidewalkScan.kt   掃描範圍、整理分割結果、疑似標線、即時判斷、連續 3 次才詢問
+   │  ├─ JudgeEngine.kt    合併 AI 掃描＋人工標註＋物件框；播放中防閃爍
+   │  ├─ JudgeParams.kt    11 項參數與門檻
+   │  ├─ Consent.kt        語音同意判斷、類別關鍵詞、標註步驟
+   │  ├─ DemoScenes.kt     4 種示範畫面的幾何與預設標註
+   │  └─ FrameFit.kt       影像 ↔ 螢幕座標
+   ├─ road/RoadData.kt     【共享路況】事件、狀態順序、過期、路線檢查、替代路線
+   ├─ segment/SidewalkSegmenter.kt   SegFormer（ONNX Runtime）
+   └─ v2/
+      ├─ V2ViewModel.kt    畫面狀態與流程
+      ├─ Platform.kt       設定檔、相機取幀、照片、影片取幀、示範畫面繪製、語音
+      └─ ui/               各畫面（Compose）
+```
+
+單元測試：`app/src/test/java/tw/hackathon/wuai/judge/`、`road/`。
+
 ## 3. 試用工具（給週四、週五實測用）
+
+> v2 的「快速掃描」就是 v1 畫面，以下試用工具都在那裡。
 
 畫面下方平常只有兩顆按鈕：**「標記・T1」**和**「試用工具」**。按「試用工具」後會再出現四顆：
 
@@ -193,4 +245,5 @@ CameraX ImageAnalysis（640×480，只保留最新一幀）
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v2.0.0 | 2026-11-10 | 涵蓋 AI_race 網頁原型全部功能：地面四點校正、SegFormer 人行道掃描、俯視格網通行判斷（有候選動線／通行空間不足／無法確認）、人工標註修正、影片跳轉、11 項參數、語音回答、手動回報 7 類、送出重試、路線提醒與替代路線、治理端。判斷邏輯為純 Kotlin，移植 AI_race 測試案例，共 65 個單元測試。新增 ONNX Runtime 1.31.1 |
 | v1.0.0 | 2026-11-10 | 第一版：即時辨識、行進範圍梯形、防閃爍、震動、語音播報、試用紀錄（標記、場景、CSV 分享）、回報詢問（只記在手機）。工具版本：AGP 9.5.1、Gradle 9.9.0、Kotlin 2.4.21、CameraX 1.6.2、MediaPipe Tasks 1.2.2 |

@@ -9,3 +9,4 @@ captures/
 .cxx/
 # 模型檔由 Gradle 自動下載，不放進版本控制
 app/src/main/assets/*.tflite
+app/src/main/assets/*.onnx
