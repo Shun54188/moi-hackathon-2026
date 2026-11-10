@@ -1,0 +1,12 @@
+{
+  "name": "無礙智瞳 掃描",
+  "short_name": "無礙智瞳",
+  "start_url": "scan.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111110",
+  "theme_color": "#111110",
+  "lang": "zh-Hant-TW",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

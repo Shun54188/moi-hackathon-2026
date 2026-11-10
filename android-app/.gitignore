@@ -1,0 +1,11 @@
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+# 模型檔由 Gradle 自動下載，不放進版本控制
+app/src/main/assets/*.tflite

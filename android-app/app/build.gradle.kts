@@ -1,0 +1,92 @@
+import java.net.URI
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "tw.hackathon.wuai"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "tw.hackathon.wuai"
+        minSdk = 26          // Android 8.0
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0.0"
+
+        // 只打包手機用的 ARM 版本，APK 從約 110 MB 降到一半左右。
+        // 要在電腦的 Android 模擬器（x86_64）上跑，請在清單加上 "x86_64"。
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    // 模型檔不要壓縮，LiteRT 才能直接記憶體對映讀取
+    androidResources {
+        noCompress += "tflite"
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+
+    val camerax = "1.6.2"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+
+    // MediaPipe Tasks：Google 官方在 LiteRT（TensorFlow Lite）上的物件偵測介面
+    implementation("com.google.mediapipe:tasks-vision:1.2.2")
+
+    testImplementation("junit:junit:4.13.2")
+}
+
+// ── 模型檔：第一次編譯時自動下載到 src/main/assets/ ──────────────────
+// EfficientDet-Lite0（COCO 80 類，int8 量化，約 4.4 MB）
+val modelUrl =
+    "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/latest/efficientdet_lite0.tflite"
+val modelFile = file("src/main/assets/efficientdet_lite0.tflite")
+
+val downloadModel = tasks.register("downloadModel") {
+    description = "下載 EfficientDet-Lite0 模型到 assets（已存在就略過）"
+    outputs.file(modelFile)
+    onlyIf { !modelFile.exists() }
+    doLast {
+        modelFile.parentFile.mkdirs()
+        val tmp = File(modelFile.parentFile, modelFile.name + ".part")
+        URI(modelUrl).toURL().openStream().use { input ->
+            tmp.outputStream().use { output -> input.copyTo(output) }
+        }
+        tmp.renameTo(modelFile)
+        println("已下載模型：${modelFile.absolutePath}（${modelFile.length() / 1024} KB）")
+    }
+}
+
+tasks.named("preBuild") { dependsOn(downloadModel) }

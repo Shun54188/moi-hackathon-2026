@@ -1,0 +1,36 @@
+:root{
+  --bg:#111110; --text:#f4f3ee; --muted:#b9b7ae; --panel:rgba(17,17,16,.78);
+  --bad:#ff5a4f; --bad-bg:#5a1612; --warn:#ffc43d; --warn-bg:#4a3608;
+  --neutral-bg:#2a2a27; --accent:#7fb0ff; --accent-text:#0d1a2e;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0}
+#video,#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.bar{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;
+  display:flex;gap:10px;align-items:baseline;background:linear-gradient(var(--panel),transparent)}
+.bar strong{font-size:18px}
+.tag{font-size:13px;color:var(--muted)}
+.status{position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 46px);
+  padding:14px 16px;border-radius:14px;font-size:20px;font-weight:700;line-height:1.35;
+  display:flex;gap:12px;align-items:center;background:var(--neutral-bg)}
+.status .dot{width:14px;height:14px;border-radius:50%;background:var(--muted);flex:none}
+.status.block{background:var(--bad-bg)} .status.block .dot{background:var(--bad)}
+.status.near{background:var(--warn-bg)} .status.near .dot{background:var(--warn)}
+.status.clear .dot{background:#8fd19e}
+.status.error{background:var(--bad-bg)}
+.list{position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 124px);margin:0;padding:0;
+  list-style:none;display:flex;flex-wrap:wrap;gap:6px}
+.list li{background:var(--panel);padding:4px 10px;border-radius:999px;font-size:14px}
+.list li.in{outline:2px solid var(--bad)}
+.controls{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(env(safe-area-inset-bottom) + 14px);
+  background:linear-gradient(transparent,var(--panel) 30%)}
+.hint{margin:0 0 10px;color:var(--muted);font-size:14px}
+.fine{margin:10px 0 0;color:var(--muted);font-size:12px}
+.big{width:100%;min-height:64px;border:0;border-radius:16px;font-size:22px;font-weight:700;
+  background:var(--accent);color:var(--accent-text)}
+.big.stop{background:#3a3935;color:var(--text)}
+.big:disabled{opacity:.6}
+.big:focus-visible{outline:3px solid #fff;outline-offset:3px}

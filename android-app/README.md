@@ -1,0 +1,196 @@
+# 無礙智瞳 Android App｜第一版 v1.0.0
+
+開啟 App 後，先允許相機權限，接著會看到全螢幕的後鏡頭畫面。App 每一幀都會辨識物件，並判斷物件在不在「行進範圍」內。狀態會用上方大字、震動和語音告訴使用者。畫面下方另有試用工具，可以記錄每次測試的結果，匯出成 CSV。
+
+> **狀態（2026-11-10）**
+> - 已在電腦上用 Android Studio 內建的 JDK 和 SDK 編譯成功，APK 約 49 MB。
+> - 32 個單元測試全部通過，Android Lint 沒有錯誤。
+> - **還沒裝到實機測試過**，請照 §4 裝到手機上確認。
+
+---
+
+## 1. 專案結構
+
+```
+android-app/
+├─ settings.gradle.kts
+├─ build.gradle.kts                 外掛版本：AGP 9.5.1（內建 Kotlin）、Kotlin 2.4.21
+├─ gradle.properties                含 android.overridePathCheck=true（路徑有中文）
+├─ gradlew / gradlew.bat            Gradle 9.9.0 wrapper
+├─ gradle/wrapper/
+└─ app/
+   ├─ build.gradle.kts              依賴套件＋自動下載模型的任務
+   └─ src/
+      ├─ main/
+      │  ├─ AndroidManifest.xml     權限：相機、震動；移除網路權限；分享紀錄用的 FileProvider
+      │  ├─ assets/
+      │  │  └─ efficientdet_lite0.tflite   ← 模型檔（第一次編譯時自動下載）
+      │  ├─ res/                    App 名稱、深色主題、App 圖示、xml/log_paths.xml
+      │  └─ java/tw/hackathon/wuai/
+      │     ├─ MainActivity.kt
+      │     ├─ ScanViewModel.kt     串起偵測 → 判斷 → 畫面、震動、語音、紀錄
+      │     ├─ detect/              【偵測】
+      │     │  ├─ ObstacleDetector.kt          介面，之後換模型只改這一層
+      │     │  └─ MediaPipeObstacleDetector.kt 用 LiteRT 跑 EfficientDet-Lite0
+      │     ├─ camera/FrameAnalyzer.kt  CameraX 影像分析，只處理最新一幀
+      │     ├─ assess/              【判斷】純 Kotlin，不依賴 Android
+      │     │  ├─ Geometry.kt / CocoLabels.kt / TravelZone.kt / Viewport.kt
+      │     │  ├─ ObstacleAssessor.kt  判斷單一幀：前方／旁邊／會移動 → 狀態
+      │     │  ├─ StatusStabilizer.kt  防閃爍：最近 4 次有 3 次相同才更新
+      │     │  └─ ScanStatus.kt     狀態文字、onStableChange 介面
+      │     ├─ feedback/
+      │     │  ├─ VibrationFeedback.kt  前方有障礙物時震兩下
+      │     │  └─ SpeechFeedback.kt     語音播報，用手機內建的文字轉語音，不需要網路
+      │     ├─ log/
+      │     │  ├─ TestLog.kt        試用紀錄（純 Kotlin）：標記、場景、提醒秒數、CSV 格式
+      │     │  └─ LogFile.kt        寫成 CSV 檔、透過分享選單傳出
+      │     └─ ui/                  【畫面】Jetpack Compose
+      │        ├─ CameraPermissionGate.kt / CameraPreview.kt / DetectionOverlay.kt
+      │        ├─ ScanScreen.kt     狀態列、試用工具、回報詢問、螢幕常亮
+      │        └─ theme/Theme.kt
+      └─ test/java/tw/hackathon/wuai/
+         ├─ assess/                 判斷模組的測試（24 個）
+         └─ log/TestLogTest.kt      紀錄與語音規則的測試（8 個）
+```
+
+### 資料流
+
+```
+CameraX ImageAnalysis（640×480，只保留最新一幀）
+  → FrameAnalyzer：把影像轉正（只在記憶體中）
+  → ObstacleDetector.detect()：取得物件框（影像座標）
+  → Viewport.fillCenter()：換算成螢幕座標
+  → ObstacleAssessor.assess()：每個物件標成 FRONT／SIDE／MOVING，並得出單幀狀態
+  → StatusStabilizer.offer()：最近 4 次有 3 次相同才算穩定
+  → 穩定狀態改變時，通知所有 StatusListener.onStableChange(status)
+       ├─ VibrationFeedback：前方有障礙物時震動
+       ├─ SpeechFeedback：念出狀態
+       ├─ TestLog：寫一列紀錄
+       └─ 回報詢問（有開啟時）：顯示「要回報嗎？」
+```
+
+---
+
+## 2. 判斷規則（`assess/`）
+
+| 項目 | 規則 |
+|---|---|
+| 行進範圍 | 以螢幕畫面為準，下方置中的梯形：上緣在畫面高度 45% 處，上緣寬 32%；下緣貼齊畫面底部，寬 76% |
+| 在前方 | 物件框的**底邊**（貼地的位置）碰到梯形。底邊高過梯形上緣（距離太遠）不算 |
+| 顏色 | 前方＝紅色粗實線；旁邊＝黃色實線；行人、狗、貓＝藍色虛線（會移動，只當成擋住視線） |
+| 狀態優先順序 | 前方障礙 ＞ 前方有行人擋住視線 ＞ 旁邊障礙 ＞ 未偵測到；同一類有好幾個時，取最靠近的 |
+| 防閃爍 | 最近 4 次結果有 3 次相同，才更新狀態列、震動和語音 |
+
+狀態文字：
+
+- 「前方行進範圍有障礙物：機車」
+- 「前方有行人擋住視線，路況無法確認」
+- 「旁邊有機車，不在行進範圍內」
+- 「未偵測到已知障礙物（不代表可以通過）」
+
+辨識的類別（定義在 `CocoLabels.kt`）：
+- 障礙物：機車、自行車、汽車、貨車、公車、椅子、長椅、盆栽、行李箱、桌子、沙發、背包、提袋、雨傘、滑板、消防栓、停車柱、標誌牌。
+- 會移動的：行人、狗、貓。
+
+> 限制：COCO 沒有「招牌」「紙箱」「雜物」這些類別，第一版認不出來。
+
+---
+
+## 3. 試用工具（給週四、週五實測用）
+
+畫面下方平常只有兩顆按鈕：**「標記・T1」**和**「試用工具」**。按「試用工具」後會再出現四顆：
+
+| 按鈕 | 用途 |
+|---|---|
+| **標記・T○** | 測試者**一看清楚障礙物就按**。下一次狀態變成「前方有障礙物」時，App 會算出兩者相差幾秒，顯示在按鈕下方（例如「上次 1.8 秒」） |
+| **下一個場景** | 場景編號從 T1 換成 T2…；之後每一列紀錄都會帶這個編號，對得上本周計劃的場景表 |
+| **語音：全部／只念前方／關閉** | 點一下切換。有開 TalkBack 時預設「關閉」，避免同一句念兩次 |
+| **回報詢問：開／關** | 預設關閉。打開後，每次前方出現障礙物會跳出大按鈕「回報」「不用」；12 秒沒回答就當作不用。**第一版只記在手機，不會送出** |
+| **分享紀錄（筆數）** | 用手機的分享選單把 CSV 傳到 LINE、Email 或雲端硬碟 |
+
+紀錄檔：
+- 每次開啟 App 會新增一個檔案，例如 `wuai_log_20261112_093000.csv`。
+- 位置：手機的 `Android/data/tw.hackathon.wuai/files/logs/`，用 USB 接電腦也能看到。
+- 檔案用 UTF-8 加 BOM 存，Excel 直接開中文不會亂碼。
+- 欄位：時間、經過秒數、場景、事件（開始／換場景／標記／狀態／回報／不回報）、狀態種類、物件、狀態文字、標記到提醒秒數。
+- **只有文字，沒有影像。**
+
+---
+
+## 4. 用 Android Studio 安裝到手機
+
+### 4-1 開啟專案
+
+1. Android Studio → **File › Open** → 選 `android-app` 資料夾（裡面有 `settings.gradle.kts` 的那一層）。
+2. 右下角會開始 **Gradle Sync**。第一次要下載 Gradle 9.9.0 和套件，大約 5～10 分鐘，需要網路。
+3. 跳出「升級 Android Gradle Plugin」的提示時，選**不要升級**。專案目前用的 AGP 9.5.1 已經測試可以編譯。
+4. 如果提示缺少 SDK 元件，點提示裡的連結安裝。
+
+> 專案路徑裡有中文（`AI_內政部黑克松`）。AGP 預設會擋下這種路徑，所以 `gradle.properties` 加了 `android.overridePathCheck=true`。如果之後編譯出現路徑相關的奇怪錯誤，把整個資料夾搬到只有英文的路徑（例如 `C:\dev\wuai`）。
+
+### 4-2 手機開啟「USB 偵錯」
+
+1. 手機進入 **設定 › 關於手機**，連續點 **版本號碼** 7 次。部分品牌的版本號碼在「軟體資訊」裡。
+2. 回到設定，打開 **開發人員選項**，開啟 **USB 偵錯**。
+3. 用 USB 線接上電腦。手機跳出「允許 USB 偵錯？」時，勾選「一律允許」再按允許。
+   - 也可以改用 Wi-Fi（Android 11 以上）：在開發人員選項開啟 **無線偵錯**，然後在 Android Studio 的裝置選單選「Pair Devices Using Wi-Fi」，用手機掃 QR Code。
+
+### 4-3 安裝並執行
+
+1. 在 Android Studio 上方的裝置選單選你的手機。
+2. 按綠色 ▶ **Run 'app'**（或 Shift+F10）。
+3. App 會自動在手機上開啟。按「允許使用相機」後，看到全螢幕畫面和白色虛線梯形，就成功了。
+4. 第一次使用前，先到手機 **設定 › 文字轉語音輸出**，確認有中文（台灣）語音。如果沒有，App 上方會出現黃色提示。
+
+### 4-4 跑單元測試
+
+- 在 Android Studio 的 `app/src/test/java` 資料夾按右鍵，選 **Run 'All Tests'**。
+- 或在 Android Studio 的 Terminal 執行：
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+### 4-5 產生 APK 給其他手機
+
+- 方法一：選 **Build › Build App Bundle(s) / APK(s) › Build APK(s)**，完成後點通知裡的 **locate**。
+- 方法二：在 Terminal 執行 `./gradlew assembleDebug`，APK 會在 `app/build/outputs/apk/debug/app-debug.apk`。
+
+把 APK 傳到其他手機就能安裝，但那支手機要先允許「安裝不明來源的應用程式」。APK 只包含 ARM 版本；要在電腦的模擬器上跑，請在 `app/build.gradle.kts` 的 `abiFilters` 加上 `"x86_64"`。
+
+---
+
+## 5. 實機測試流程
+
+1. 把手機固定在輪椅扶手或前橫桿上，鏡頭朝前、略向下，確認白色梯形大致落在輪椅正前方的地面。
+2. 梯形的位置和大小在 `assess/TravelZone.kt` 的 `DEFAULT` 調整，改完先跑單元測試。
+3. 每換一個場景就按「下一個場景」；一看清楚障礙物就按「標記」。
+4. 測完按「分享紀錄」把 CSV 傳出來，貼進 [`../試用紀錄表.csv`](../試用紀錄表.csv) 對照預期結果。
+
+---
+
+## 6. 隱私與用語
+
+- 影像只在記憶體中處理，處理完立刻回收，**不寫檔、不上傳**。試用紀錄只記文字。
+- `AndroidManifest.xml` 主動移除了 `INTERNET` 權限，這一版的 App 完全無法連網。
+  - 分享 CSV 時，是由使用者自己選要交給哪個 App（例如 LINE）傳送。
+  - 之後接回報 API 時，要拿掉移除網路權限的那一行。
+- 語音由手機內建引擎合成，不需要網路。
+- 介面用語：說「回報」不說「報案」；說「妨礙通行」不說「違法」；不說「安全」或「可以通過」。
+
+---
+
+## 7. 下一版要接的地方
+
+- **回報 API**：`ScanViewModel.answerReport(true)` 目前只寫一列紀錄。之後在這裡呼叫網頁原型的 `server.py`，並移除 manifest 裡拿掉網路權限的那一行。
+- **語音回答**：回報詢問改成也能用說的（「回報」或「不用」）。
+- **看不清楚時的狀態**：鏡頭被遮住或支架歪掉時，目前沒有「無法確認」狀態。
+- **自訓模型**：招牌、紙箱、雜物；或改用路面分割，搭配討論03／04 的俯視格網判斷。
+
+---
+
+## 8. 版本紀錄
+
+| 版本 | 日期 | 內容 |
+|---|---|---|
+| v1.0.0 | 2026-11-10 | 第一版：即時辨識、行進範圍梯形、防閃爍、震動、語音播報、試用紀錄（標記、場景、CSV 分享）、回報詢問（只記在手機）。工具版本：AGP 9.5.1、Gradle 9.9.0、Kotlin 2.4.21、CameraX 1.6.2、MediaPipe Tasks 1.2.2 |
