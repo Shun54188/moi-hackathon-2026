@@ -37,7 +37,8 @@ prompts:
   bicycle: "bicycle"
   car: "car . truck . van"
   person: "person"
-  sign: "signboard . standing sign . a-frame sign"
+  # 11-11 實測：原本的 "signboard . standing sign . a-frame sign" 抓不到騎樓 A 字立牌，改成描述「立在地上」
+  sign: "a-frame sign board on the ground . standing signboard on the floor"
   goods: "cardboard box . pile of goods . clutter"
   cone: "traffic cone"
   trash_bin: "trash can . garbage bin"

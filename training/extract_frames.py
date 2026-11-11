@@ -124,6 +124,7 @@ def main() -> int:
     p.add_argument("--blur", type=float, default=60.0, help="模糊門檻，越低越寬鬆（預設 60）")
     p.add_argument("--dup", type=float, default=2.0, help="重複門檻：畫面變化不到幾 %% 算重複，越低越寬鬆（預設 2）")
     p.add_argument("--max-side", type=int, default=1280, help="最長邊縮到幾像素（預設 1280）")
+    p.add_argument("--skip-existing", action="store_true", help="已經抽過的影片（輸出資料夾有圖）跳過，新增影片時用")
     a = p.parse_args()
 
     vdir = Path(a.videos)
@@ -133,6 +134,18 @@ def main() -> int:
         return 1
     out = Path(a.out)
     rows = []
+    old_rows = []
+    summary = out / "summary.csv"
+    if a.skip_existing:
+        if summary.exists():
+            with open(summary, newline="", encoding="utf-8-sig") as f:
+                old_rows = list(csv.DictReader(f))
+        done = {r["video"] for r in old_rows}
+        videos = [v for v in videos if not (v.name in done and any((out / v.stem).glob("*.jpg")))]
+        old_rows = [r for r in old_rows if r["video"] not in {v.name for v in videos}]
+        if not videos:
+            print("全部影片都已抽過。")
+            return 0
     for v in videos:
         print(f"處理 {v.name} …", flush=True)
         s = extract(v, out / v.stem, a.every, a.blur, a.dup, a.max_side)
@@ -140,12 +153,13 @@ def main() -> int:
         msg = s["error"] or f"{s['duration_s']} 秒影片 → 保留 {s['kept']} 張（模糊 {s['blurry']}、重複 {s['duplicate']}）"
         print("  " + msg, flush=True)
     out.mkdir(parents=True, exist_ok=True)
-    with open(out / "summary.csv", "w", newline="", encoding="utf-8-sig") as f:
+    rows = old_rows + rows
+    with open(summary, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    total = sum(r["kept"] for r in rows)
-    print(f"\n完成：{len(videos)} 支影片，共 {total} 張，存在 {out}")
+    total = sum(int(r["kept"]) for r in rows)
+    print(f"\n完成：共 {len(rows)} 支影片、{total} 張，存在 {out}")
     print("下一步：python autolabel.py（自動預先標註），再用標註工具人工檢查。")
     return 0
 
