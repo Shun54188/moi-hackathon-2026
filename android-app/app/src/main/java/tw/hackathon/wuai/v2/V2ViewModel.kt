@@ -27,6 +27,13 @@ import kotlinx.coroutines.withContext
 import tw.hackathon.wuai.assess.CocoLabels
 import tw.hackathon.wuai.assess.ObjectRole
 import tw.hackathon.wuai.detect.MediaPipeObstacleDetector
+import tw.hackathon.wuai.guide.Band
+import tw.hackathon.wuai.guide.GuideAssessor
+import tw.hackathon.wuai.guide.GuideObject
+import tw.hackathon.wuai.guide.GuideSpeaker
+import tw.hackathon.wuai.guide.GuideUser
+import tw.hackathon.wuai.guide.UnknownObstacle
+import tw.hackathon.wuai.guide.Vibe
 import tw.hackathon.wuai.detect.ObstacleDetector
 import tw.hackathon.wuai.judge.Analysis
 import tw.hackathon.wuai.judge.AnnotatedObstacle
@@ -74,7 +81,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 enum class Screen {
-    HUB, SOURCE, CALIBRATE, JUDGE, GRID, ANNOTATE, VIDEO, PARAMS,
+    HUB, GUIDE, SOURCE, CALIBRATE, JUDGE, GRID, ANNOTATE, VIDEO, PARAMS,
     MANUAL_REPORT, REPORT_SEND, ROUTE, ROUTE_ALT, ADMIN, HISTORY, SETTINGS, QUICK_SCAN,
 }
 
@@ -132,11 +139,13 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         if (backStack.size <= 1) return false
         val leaving = backStack.removeAt(backStack.lastIndex)
         if (leaving == Screen.VIDEO || leaving == Screen.JUDGE) playing = false
+        if (leaving == Screen.GUIDE) stopGuide()
         return true
     }
 
     fun home() {
         playing = false
+        stopGuide()
         backStack.clear()
         backStack.add(Screen.HUB)
     }
@@ -280,6 +289,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             if (liveSize != size) liveSize = size
             liveTick++ // 每一幀讓疊圖重畫一次，相機預覽（TextureView）才會跟著更新
+            pendingSaved?.let { if (it.size == size) applySavedCalibration(it) }
         }
         val now = System.currentTimeMillis()
         if (kind != SourceKind.LIVE) return
@@ -295,11 +305,12 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val boxes = withContext(detDispatcher) { detect(bmp) }
                     if (kind == SourceKind.LIVE && boxesOn) detections = boxes
+                    if (kind == SourceKind.LIVE) guideUpdate(boxes, bmp.width, bmp.height)
                 } catch (t: Throwable) {
                     Log.w(TAG, "物件偵測失敗", t)
                 } finally {
                     detBusy = false
-                    nextDetAt = System.currentTimeMillis() + 250
+                    nextDetAt = System.currentTimeMillis() + 60 // 偵測本身約 0.2 秒，做完稍等就做下一次
                 }
             }
         }
@@ -363,7 +374,11 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         when (kind) {
             SourceKind.VIDEO -> { back(); frame?.let { f -> viewModelScope.launch { scanFrame(f, videoTime) } } }
             SourceKind.IMAGE -> { reanalyze(); backStack.removeAt(backStack.lastIndex); go(Screen.JUDGE) }
-            else -> { backStack.removeAt(backStack.lastIndex); go(Screen.JUDGE) }
+            else -> {
+                saveCalibration() // 輪椅支架固定後做一次，下次導引自動套用
+                if (guideOn) back() // 從導引進來的，回到導引
+                else { backStack.removeAt(backStack.lastIndex); go(Screen.JUDGE) }
+            }
         }
     }
 
@@ -547,19 +562,33 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     /** 在 detExecutor 上呼叫。只保留 CocoLabels 裡的障礙物與會移動的物體。 */
     private fun detect(bmp: Bitmap): List<DetBox> {
         val d = detector ?: try {
-            MediaPipeObstacleDetector(getApplication()).also { detector = it }
+            // v2 用較準的 Lite2、門檻放寬到 0.35；載入失敗就退回 Lite0
+            runCatching { MediaPipeObstacleDetector(getApplication(), LITE2, 0.35f, 15) }
+                .getOrElse { MediaPipeObstacleDetector(getApplication(), MediaPipeObstacleDetector.MODEL_ASSET, 0.4f, 15) }
+                .also { detector = it }
         } catch (t: Throwable) {
             viewModelScope.launch { notice = "物件偵測模型載入失敗：${t.message}"; boxesOn = false }
             return emptyList()
         }
         // MediaPipe 用完會回收傳進去的 Bitmap；人行道掃描可能同時在用同一張，所以給它一份複本
         val copy = bmp.copy(Bitmap.Config.ARGB_8888, false) ?: return emptyList()
-        return d.detect(copy, System.currentTimeMillis()).mapNotNull { o ->
+        val t0 = System.nanoTime()
+        val found = d.detect(copy, System.currentTimeMillis())
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        detectMsAvg = if (detectMsAvg == 0L) ms else (detectMsAvg * 4 + ms) / 5
+        if (++detectCount % 20 == 0L) Log.i(TAG, "物件偵測平均 $detectMsAvg ms（${found.size} 個）")
+        return found.mapNotNull { o ->
             val info = CocoLabels.lookup(o.labelEn) ?: return@mapNotNull null
             val b = o.box
             val l = (b.left * bmp.width).toDouble(); val t = (b.top * bmp.height).toDouble()
             val r = (b.right * bmp.width).toDouble(); val bt = (b.bottom * bmp.height).toDouble()
-            DetBox(listOf(Pt(l, t), Pt(r, t), Pt(r, bt), Pt(l, bt)), info.nameZh, info.role == ObjectRole.MOVING)
+            // 信心不足時不猜名稱（例如披著外套的椅子被認成床墊），改說「障礙物」
+            val sure = o.score >= SURE_SCORE
+            DetBox(
+                listOf(Pt(l, t), Pt(r, t), Pt(r, bt), Pt(l, bt)),
+                if (sure) info.nameZh else "障礙物",
+                sure && info.role == ObjectRole.MOVING,
+            )
         }
     }
 
@@ -601,6 +630,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (kind != k || calib !== c) return // 期間換了來源或校正
             scan = state
+            if (k == SourceKind.LIVE) updateUnknownBand(state, bmp.width, bmp.height)
             if (boxes != null) detections = boxes
             if (k == SourceKind.LIVE) handleLiveScan(state) else reanalyze()
         } catch (t: Throwable) {
@@ -956,6 +986,157 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         try { events.setStatus(id, status) } catch (t: Throwable) { notice = "更新失敗：${t.message}" }
     }
 
+    // ── 通用導引（視障、輪椅都適用）──────────────────────
+    private val prefs = app.getSharedPreferences("wuai_v2", android.content.Context.MODE_PRIVATE)
+
+    var guideUser by mutableStateOf(
+        runCatching { GuideUser.valueOf(prefs.getString("guideUser", GuideUser.BLIND.name)!!) }.getOrDefault(GuideUser.BLIND),
+    )
+        private set
+
+    fun chooseGuideUser(u: GuideUser) {
+        guideUser = u
+        u.profileId?.let { id -> if (config.profiles.any { it.id == id }) profileId = id }
+        prefs.edit().putString("guideUser", u.name).apply()
+    }
+
+    var guideOn by mutableStateOf(false)
+        private set
+    var guidePaused by mutableStateOf(false)
+        private set
+    var guideText by mutableStateOf("導引中，未偵測到已知障礙物")
+        private set
+
+    /** 物件偵測平均每次幾毫秒（測試用）。 */
+    @Volatile var detectMsAvg = 0L
+        private set
+    private val guideSpeaker = GuideSpeaker()
+    @Volatile private var unknownBand: Band? = null
+    private var detectCount = 0L
+    @Volatile private var lastGuideObjects: List<GuideObject> = emptyList()
+
+    fun startGuide() {
+        resetSource(SourceKind.LIVE)
+        frame = null
+        guideUser.profileId?.let { id -> if (config.profiles.any { it.id == id }) profileId = id }
+        if (!boxesOn) boxesOn = true
+        guideSpeaker.reset()
+        unknownBand = null
+        guidePaused = false
+        guideOn = true
+        guideText = "導引中，未偵測到已知障礙物"
+        pendingSaved = if (guideUser != GuideUser.BLIND) loadSavedCalibration() else null
+        scanStatus = "正在開啟鏡頭並載入辨識模型…"
+        judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, Reason.LIVE_CALIBRATION_REQUIRED), "鏡頭掃描＋地面校正")
+        go(Screen.GUIDE)
+        say("開始導引。點畫面任何地方重唸，長按暫停。")
+    }
+
+    private fun stopGuide() {
+        if (!guideOn) return
+        guideOn = false
+        voice.stop()
+    }
+
+    fun guideRepeat() {
+        if (guidePaused) { say("導引已暫停，長按畫面繼續。", force = true); return }
+        say(guideSpeaker.current(), force = true)
+    }
+
+    fun toggleGuidePause() {
+        guidePaused = !guidePaused
+        guideSpeaker.reset()
+        guideText = if (guidePaused) "已暫停導引" else "導引中，未偵測到已知障礙物"
+        say(if (guidePaused) "已暫停導引" else "繼續導引", force = true)
+    }
+
+    private fun say(text: String, force: Boolean = false) {
+        if (!voiceOn && !force) return
+        viewModelScope.launch { voice.say(text) }
+    }
+
+    private fun guideUpdate(boxes: List<DetBox>, w: Int, h: Int) {
+        if (!guideOn || guidePaused) return
+        val objs = boxes.map { b ->
+            GuideObject(
+                b.label, b.moving,
+                b.poly.minOf { it.x } / w, b.poly.minOf { it.y } / h,
+                b.poly.maxOf { it.x } / w, b.poly.maxOf { it.y } / h,
+            )
+        }
+        lastGuideObjects = objs
+        val top = GuideAssessor.cues(objs, unknownBand).firstOrNull()
+        val u = guideSpeaker.offer(top, System.currentTimeMillis())
+        guideText = guideSpeaker.stable?.message ?: "導引中，未偵測到已知障礙物"
+        if (u != null) {
+            vibrate(u.vibe)
+            if (voiceOn && dialog == null) viewModelScope.launch { voice.say(u.text) }
+        }
+    }
+
+    private fun updateUnknownBand(s: ScanState, w: Int, h: Int) {
+        val ground = UnknownObstacle.groundOf(s.input.labels)
+        unknownBand = ground?.let { UnknownObstacle.detect(it, s.region, w, h, lastGuideObjects) }
+    }
+
+    // 地面校正存在手機裡：輪椅支架固定後做一次，下次開導引自動套用
+    private class SavedCalib(val size: ImageSize, val rect: tw.hackathon.wuai.judge.RectSpec, val pts: List<Pt>)
+
+    private var pendingSaved: SavedCalib? = null
+
+    private fun saveCalibration() {
+        val c = calib ?: return
+        val values = listOf(c.imageSize.width.toDouble(), c.imageSize.height.toDouble(), c.rect.widthCm, c.rect.lengthCm, c.rect.nearCm) +
+            c.imagePts.flatMap { listOf(it.x, it.y) }
+        prefs.edit().putString("calib", values.joinToString(",")).apply()
+    }
+
+    private fun loadSavedCalibration(): SavedCalib? {
+        val v = prefs.getString("calib", null)?.split(",")?.mapNotNull { it.toDoubleOrNull() } ?: return null
+        if (v.size != 13) return null
+        return SavedCalib(
+            ImageSize(v[0].toInt(), v[1].toInt()),
+            tw.hackathon.wuai.judge.RectSpec(v[2], v[3], v[4]),
+            (0 until 4).map { Pt(v[5 + it * 2], v[6 + it * 2]) },
+        )
+    }
+
+    val hasSavedCalibration: Boolean get() = prefs.contains("calib")
+
+    private fun applySavedCalibration(s: SavedCalib) {
+        pendingSaved = null
+        settings = settings.copy(rectWidthCm = s.rect.widthCm, rectLengthCm = s.rect.lengthCm, nearCm = s.rect.nearCm)
+        calibPts.clear()
+        calibPts.addAll(s.pts)
+        calib = Calibration.make(s.pts, s.rect, s.size)
+        liveConfirmed = calib != null
+        if (calib != null) {
+            resetLive(Reason.LIVE_SCANNING)
+            notice = "已套用上次的地面校正，會一併判斷通行寬度。"
+        }
+    }
+
+    fun forgetCalibration() {
+        prefs.edit().remove("calib").apply()
+        clearCalibration()
+    }
+
+    private fun vibrate(v: Vibe) {
+        val pattern = when (v) {
+            Vibe.NONE -> return
+            Vibe.SHORT1 -> longArrayOf(0, 150)
+            Vibe.SHORT2 -> longArrayOf(0, 150, 100, 150)
+            Vibe.LONG2 -> longArrayOf(0, 400, 150, 400)
+        }
+        val ctx = getApplication<Application>()
+        val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION") ctx.getSystemService(Vibrator::class.java)
+        }
+        if (vib?.hasVibrator() == true) vib.vibrate(VibrationEffect.createWaveform(pattern, -1))
+    }
+
     // ── 其他 ─────────────────────────────────────────────
     private fun vibrate() {
         val ctx = getApplication<Application>()
@@ -987,5 +1168,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "V2ViewModel"
+        const val LITE2 = "efficientdet_lite2.tflite"
+        const val SURE_SCORE = 0.5f
     }
 }

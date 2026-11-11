@@ -60,6 +60,9 @@ fun FrameStage(
     modifier: Modifier = Modifier,
     layers: StageLayers = StageLayers(),
     onTap: ((Pt) -> Unit)? = null,
+    /** 導引用：點任何地方（不需要影像座標）與長按。 */
+    onAnyTap: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     val live = vm.kind == SourceKind.LIVE
@@ -92,8 +95,14 @@ fun FrameStage(
                     .fillMaxSize()
                     .semantics { contentDescription = "判斷疊圖" }
                     .let { m ->
-                        if (onTap == null) m else m.pointerInput(fit) {
-                            detectTapGestures { o -> fit.toImage(o.x, o.y)?.let(onTap) }
+                        if (onTap == null && onAnyTap == null && onLongPress == null) m else m.pointerInput(fit) {
+                            detectTapGestures(
+                                onTap = { o ->
+                                    onAnyTap?.invoke()
+                                    if (onTap != null) fit.toImage(o.x, o.y)?.let(onTap)
+                                },
+                                onLongPress = onLongPress?.let { lp -> { _ -> lp() } },
+                            )
                         }
                     },
             ) { drawLayers(vm, fit, layers) }

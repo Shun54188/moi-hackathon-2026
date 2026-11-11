@@ -305,6 +305,16 @@ private fun AdminCard(vm: V2ViewModel, n: Int, e: RoadEvent, now: Long) {
 @Composable
 fun SettingsScreen(vm: V2ViewModel) {
     Page("設定", onBack = { vm.back() }) {
+        SectionTitle("使用者（導引會依此調整）")
+        tw.hackathon.wuai.guide.GuideUser.entries.forEach { u ->
+            SecondaryButton(
+                u.zh, { vm.chooseGuideUser(u) }, selected = vm.guideUser == u, minHeight = 72.dp,
+                sub = if (u == tw.hackathon.wuai.guide.GuideUser.BLIND) "語音報方位與遠近，不需要校正" else "也可在支架固定後做一次地面校正，多報「通行空間不足」",
+            )
+        }
+        if (vm.hasSavedCalibration) {
+            SecondaryButton("清除已儲存的地面校正", { vm.forgetCalibration() }, danger = true)
+        }
         SectionTitle("行動方式（系統自動套用通行門檻）")
         vm.config.profiles.forEach { p ->
             SecondaryButton(

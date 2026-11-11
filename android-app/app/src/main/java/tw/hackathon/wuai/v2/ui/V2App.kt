@@ -35,6 +35,7 @@ fun V2App(vm: V2ViewModel = viewModel()) {
     Box(Modifier.fillMaxSize()) {
         when (vm.screen) {
             Screen.HUB -> HubScreen(vm)
+            Screen.GUIDE -> GuideScreen(vm)
             Screen.SOURCE -> SourceScreen(vm)
             Screen.CALIBRATE -> CalibrateScreen(vm)
             Screen.JUDGE -> JudgeScreen(vm)

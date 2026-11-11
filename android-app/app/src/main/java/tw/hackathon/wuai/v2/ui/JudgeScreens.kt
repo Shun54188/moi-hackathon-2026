@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -69,7 +70,11 @@ fun HubScreen(vm: V2ViewModel) {
         InfoCard(dashed = true) {
             BodyText("展示模式：同一支手機可切換三種身分。事件只保留到 App 關閉，不會送出，也不會同步到其他手機。", size = 15)
         }
-        PrimaryButton("鏡頭判斷", { vm.go(Screen.SOURCE) }, minHeight = 110.dp, sub = "使用者 A・判斷前方輪椅通行空間，必要時回報")
+        PrimaryButton(
+            "開始導引", { vm.startGuide() }, minHeight = 120.dp,
+            sub = "${vm.guideUser.zh}・用語音與震動提醒前方障礙",
+        )
+        SecondaryButton("通行寬度判斷（輪椅，需校正）", { vm.go(Screen.SOURCE) }, minHeight = 88.dp, sub = "使用者 A・照片、影片、示範畫面或鏡頭")
         SecondaryButton("路線提醒", { vm.go(Screen.ROUTE) }, minHeight = 96.dp, sub = "使用者 B・出發前檢查路線上的路障回報")
         SecondaryButton("治理端", { vm.go(Screen.ADMIN) }, minHeight = 96.dp, sub = "承辦人員・查看共享路況，更新處理狀態")
         SecondaryButton("快速掃描（v1 障礙提醒）", { vm.go(Screen.QUICK_SCAN) }, minHeight = 76.dp, sub = "不用校正，只提醒行進範圍內的障礙物")
@@ -124,6 +129,7 @@ fun SourceScreen(vm: V2ViewModel) {
 // ── 8-2 地面四點校正 ─────────────────────────────────────
 @Composable
 fun CalibrateScreen(vm: V2ViewModel) {
+    var help by remember { mutableStateOf(!vm.hasSavedCalibration && vm.calibPts.isEmpty()) }
     val content: @Composable () -> Unit = {
         if (vm.kind == SourceKind.LIVE) KeepScreenOnV2()
         Box(Modifier.fillMaxSize().background(V2Colors.Bg)) {
@@ -157,7 +163,9 @@ fun CalibrateScreen(vm: V2ViewModel) {
                         SecondaryButton("修改尺寸", { vm.go(Screen.PARAMS) }, fill = false, minHeight = 48.dp)
                     }
                 }
+                SecondaryButton("怎麼校正？（圖解）", { help = true }, minHeight = 48.dp)
             }
+            if (help) CalibHelp { help = false }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(V2Colors.Bg.copy(alpha = 0.92f)).navigationBarsPadding().padding(14.dp),
@@ -253,6 +261,43 @@ fun JudgeScreen(vm: V2ViewModel) {
         }
     }
     if (live) CameraPermissionGate { content() } else content()
+}
+
+/** 地面校正圖解（第一次進校正畫面自動顯示）。 */
+@Composable
+private fun CalibHelp(onClose: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(V2Colors.Bg.copy(alpha = 0.96f)).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("地面校正怎麼做", color = V2Colors.Text, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            BodyText("目的：讓手機知道畫面上一格是地上幾公分，才能算出路寬夠不夠輪椅過。只要知道前方有沒有東西，不需要校正。", size = 15)
+            Canvas(Modifier.fillMaxWidth().height(230.dp).semantics { contentDescription = "示意圖：輪椅前方地上貼一個長方形，四個角依序是近左、近右、遠右、遠左" }) {
+                val w = size.width
+                val px = w / 360f
+                // 透視的長方形（遠端較窄）
+                val nl = Offset(80 * px, 170 * px); val nr = Offset(280 * px, 170 * px)
+                val fr = Offset(235 * px, 40 * px); val fl = Offset(125 * px, 40 * px)
+                val path = Path().apply { moveTo(nl.x, nl.y); lineTo(nr.x, nr.y); lineTo(fr.x, fr.y); lineTo(fl.x, fl.y); close() }
+                drawPath(path, Color.White.copy(alpha = 0.1f))
+                drawPath(path, Color.White, style = Stroke(3.dp.toPx()))
+                listOf(nl to "1", nr to "2", fr to "3", fl to "4").forEach { (p, n) ->
+                    drawCircle(Color.White, 16 * px, p)
+                    drawContext.canvas.nativeCanvas.drawText(n, p.x - 5 * px, p.y + 6 * px,
+                        android.graphics.Paint().apply { textSize = 18 * px; isFakeBoldText = true; color = android.graphics.Color.BLACK })
+                }
+                // 輪椅
+                drawRect(V2Colors.Muted, Offset(150 * px, 198 * px), Size(60 * px, 30 * px))
+                val label = android.graphics.Paint().apply { textSize = 13 * px; color = android.graphics.Color.WHITE }
+                drawContext.canvas.nativeCanvas.drawText("輪椅＋手機", 150 * px, 194 * px, label)
+                drawContext.canvas.nativeCanvas.drawText("寬 120 公分", 145 * px, 188 * px - 30 * px, label)
+                drawContext.canvas.nativeCanvas.drawText("長 200 公分", 250 * px, 110 * px, label)
+            }
+            BodyText("1. 先把手機固定在輪椅上，鏡頭朝前、略向下。之後支架不要再動。", size = 15, color = V2Colors.Text)
+            BodyText("2. 在輪椅正前方平坦的地上，用膠帶貼一個寬 120 × 長 200 公分的長方形，近端離輪椅前緣 50 公分。尺寸不同就按「修改尺寸」輸入實際量到的數字。", size = 15, color = V2Colors.Text)
+            BodyText("3. 在畫面上依序點長方形的四個角：① 近左 → ② 近右 → ③ 遠右 → ④ 遠左（「近」在畫面下方）。點錯按「復原一點」。", size = 15, color = V2Colors.Text)
+            BodyText("4. 勾選確認，按「完成校正」。手機會記住，下次不用重做；膠帶可以撕掉。", size = 15, color = V2Colors.Text)
+            PrimaryButton("知道了，開始點", onClose)
+        }
+    }
 }
 
 /** 「要回報這個路段嗎？」大按鈕（語音只在提問後聽一次）。 */

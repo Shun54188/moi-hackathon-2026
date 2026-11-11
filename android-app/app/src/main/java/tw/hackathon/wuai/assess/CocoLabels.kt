@@ -37,6 +37,17 @@ object CocoLabels {
         "fire hydrant" to LabelInfo("消防栓", ObjectRole.OBSTACLE),
         "parking meter" to LabelInfo("停車柱", ObjectRole.OBSTACLE),
         "stop sign" to LabelInfo("標誌牌", ObjectRole.OBSTACLE),
+
+        // v2 通用導引新增：騎樓常見的大型雜物（棄置家電、家具）與其他會擋路的東西
+        "bed" to LabelInfo("床墊", ObjectRole.OBSTACLE),
+        "refrigerator" to LabelInfo("冰箱", ObjectRole.OBSTACLE),
+        "tv" to LabelInfo("電視", ObjectRole.OBSTACLE),
+        "oven" to LabelInfo("烤箱", ObjectRole.OBSTACLE),
+        "toilet" to LabelInfo("馬桶", ObjectRole.OBSTACLE),
+        "sink" to LabelInfo("水槽", ObjectRole.OBSTACLE),
+        "traffic light" to LabelInfo("號誌桿", ObjectRole.OBSTACLE),
+        "horse" to LabelInfo("馬", ObjectRole.MOVING),
+        "bird" to LabelInfo("鳥", ObjectRole.MOVING),
     )
 
     fun lookup(labelEn: String): LabelInfo? = table[labelEn.trim().lowercase()]

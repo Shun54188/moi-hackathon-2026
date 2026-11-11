@@ -112,4 +112,24 @@ val downloadSegModel = tasks.register("downloadSegModel") {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadModel, downloadSegModel) }
+// EfficientDet-Lite2（COCO 80 類，int8，約 7.5 MB）：v2 導引用，比 Lite0 準、遠處物體較抓得到
+val lite2Url =
+    "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/int8/latest/efficientdet_lite2.tflite"
+val lite2File = file("src/main/assets/efficientdet_lite2.tflite")
+
+val downloadLite2 = tasks.register("downloadLite2") {
+    description = "下載 EfficientDet-Lite2 模型到 assets（已存在就略過）"
+    outputs.file(lite2File)
+    onlyIf { !lite2File.exists() }
+    doLast {
+        lite2File.parentFile.mkdirs()
+        val tmp = File(lite2File.parentFile, lite2File.name + ".part")
+        URI(lite2Url).toURL().openStream().use { input ->
+            tmp.outputStream().use { output -> input.copyTo(output) }
+        }
+        tmp.renameTo(lite2File)
+        println("已下載模型：${lite2File.absolutePath}（${lite2File.length() / 1024} KB）")
+    }
+}
+
+tasks.named("preBuild") { dependsOn(downloadModel, downloadSegModel, downloadLite2) }
