@@ -40,7 +40,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -123,6 +125,7 @@ fun SourceScreen(vm: V2ViewModel) {
 @Composable
 fun CalibrateScreen(vm: V2ViewModel) {
     val content: @Composable () -> Unit = {
+        if (vm.kind == SourceKind.LIVE) KeepScreenOnV2()
         Box(Modifier.fillMaxSize().background(V2Colors.Bg)) {
             FrameStage(vm, Modifier.fillMaxSize(), StageLayers(judgement = false), onTap = { vm.addCalibPoint(it) })
             Column(
@@ -171,6 +174,9 @@ fun CalibrateScreen(vm: V2ViewModel) {
                         WeightedButton("完成校正", {}, weight = 1.3f, minHeight = 76.dp, sub = "點完四角" + if (vm.kind == SourceKind.LIVE) "並勾選後可按" else "後可按")
                     }
                 }
+                if (vm.kind == SourceKind.LIVE || vm.kind == SourceKind.IMAGE) {
+                    SecondaryButton("先不校正，直接看偵測", { vm.skipCalibration() }, sub = "會偵測物體與人行道；通行寬度顯示「無法確認」")
+                }
                 BodyText("先停下並固定鏡頭。移動支架、換到不同坡度或寬度的路面，要重新校正。", size = 14, color = V2Colors.Muted)
             }
         }
@@ -195,6 +201,15 @@ fun JudgeScreen(vm: V2ViewModel) {
                     Text("  需要 ${vm.params.requiredCm.roundToInt()} 公分", color = V2Colors.Text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
                 JudgeCard(vm.judgeView)
+                vm.detectedText?.let { t ->
+                    Text(
+                        t, color = V2Colors.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .background(V2Colors.Bg.copy(alpha = 0.88f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
                 Text(
                     "判斷依據：${vm.judgeView?.origin ?: "—"}・只看前方已校正的一小段",
                     color = V2Colors.Muted2, fontSize = 13.sp,
@@ -211,6 +226,12 @@ fun JudgeScreen(vm: V2ViewModel) {
                     ConsentCard(vm)
                 } else {
                     vm.reportMsg?.let { BodyText(it, bold = true) }
+                    if (live && !vm.calibReady) {
+                        PrimaryButton(
+                            "地面校正，開始判斷通行寬度", { vm.go(Screen.CALIBRATE) }, minHeight = 64.dp,
+                            sub = "目前只偵測物體與人行道；校正後才判斷輪椅能不能過",
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         WeightedButton("看判斷依據", { vm.go(Screen.GRID) })
                         WeightedButton("我要回報", { vm.openManualReport() })

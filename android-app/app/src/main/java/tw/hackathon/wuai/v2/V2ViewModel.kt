@@ -24,6 +24,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tw.hackathon.wuai.assess.CocoLabels
+import tw.hackathon.wuai.assess.ObjectRole
 import tw.hackathon.wuai.detect.MediaPipeObstacleDetector
 import tw.hackathon.wuai.detect.ObstacleDetector
 import tw.hackathon.wuai.judge.Analysis
@@ -77,6 +79,9 @@ enum class Screen {
 }
 
 enum class AnnotMode { VIEW, ANNOTATE }
+
+/** 物件框（影像像素）＋中文名稱。moving＝行人、狗、貓這類會移動的物體。 */
+data class DetBox(val poly: Poly, val label: String, val moving: Boolean)
 
 /** 一次 AI 掃描（給畫面畫色塊、給判斷用）。 */
 class ScanState(
@@ -162,12 +167,13 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     var voiceOn by mutableStateOf(true)
-    var boxesOn by mutableStateOf(false)
+    /** 物件框預設開啟：一開鏡頭就看得到偵測到的機車、行人等。 */
+    var boxesOn by mutableStateOf(true)
         private set
 
     fun toggleBoxes() {
         boxesOn = !boxesOn
-        if (!boxesOn) detections = emptyList() else ensureDetector()
+        if (!boxesOn) detections = emptyList()
         reanalyze()
     }
 
@@ -181,6 +187,9 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     var liveSize by mutableStateOf<ImageSize?>(null)
         private set
     @Volatile private var latestLive: Bitmap? = null
+    /** 即時鏡頭每收到一幀就加 1（疊圖在繪製時讀它，用來觸發重畫）。 */
+    var liveTick by mutableLongStateOf(0L)
+        private set
     var demoKey by mutableStateOf(DemoScenes.Key.MIDDLE)
 
     val imageSize: ImageSize?
@@ -212,7 +221,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         resetSource(SourceKind.LIVE)
         profileId = "manual" // 即時判斷固定用手動輪椅 90 公分
         frame = null
-        scanStatus = "完成校正並勾選量測條件後，開始掃描人行道。"
+        scanStatus = "正在開啟鏡頭，會自動掃描人行道並偵測物體。第一次要載入模型，約需幾秒。"
         judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, Reason.LIVE_CALIBRATION_REQUIRED), "鏡頭掃描＋地面校正")
         go(Screen.CALIBRATE)
     }
@@ -268,12 +277,38 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     fun onLiveFrame(bmp: Bitmap) {
         latestLive = bmp
         val size = ImageSize(bmp.width, bmp.height)
-        if (liveSize != size) viewModelScope.launch { liveSize = size }
+        viewModelScope.launch {
+            if (liveSize != size) liveSize = size
+            liveTick++ // 每一幀讓疊圖重畫一次，相機預覽（TextureView）才會跟著更新
+        }
         val now = System.currentTimeMillis()
-        if (kind == SourceKind.LIVE && calib != null && liveConfirmed && !scanBusy && now >= nextScanAt) {
+        if (kind != SourceKind.LIVE) return
+        // 人行道掃描：一開鏡頭就開始（未校正時掃畫面下半部）；通行寬度判斷要等校正完成
+        if (!scanBusy && now >= nextScanAt) {
             scanBusy = true
             viewModelScope.launch { scanFrame(bmp, null) }
         }
+        // 物件偵測：比人行道掃描快很多，每 0.25 秒一次
+        if (boxesOn && !detBusy && now >= nextDetAt) {
+            detBusy = true
+            viewModelScope.launch {
+                try {
+                    val boxes = withContext(detDispatcher) { detect(bmp) }
+                    if (kind == SourceKind.LIVE && boxesOn) detections = boxes
+                } catch (t: Throwable) {
+                    Log.w(TAG, "物件偵測失敗", t)
+                } finally {
+                    detBusy = false
+                    nextDetAt = System.currentTimeMillis() + 250
+                }
+            }
+        }
+    }
+
+    /** 不校正，直接看人行道掃描與物件偵測（通行寬度判斷會顯示「無法確認」）。 */
+    fun skipCalibration() {
+        if (screen == Screen.CALIBRATE) backStack.removeAt(backStack.lastIndex)
+        go(Screen.JUDGE)
     }
 
     // ── 地面校正 ─────────────────────────────────────────
@@ -481,15 +516,23 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     private val segDispatcher = segExecutor.asCoroutineDispatcher()
     private var segmenter: SidewalkSegmenter? = null
     private var detector: ObstacleDetector? = null
+    private val detExecutor = Executors.newSingleThreadExecutor()
+    private val detDispatcher = detExecutor.asCoroutineDispatcher()
     @Volatile private var scanBusy = false
     @Volatile private var nextScanAt = 0L
+    @Volatile private var detBusy = false
+    @Volatile private var nextDetAt = 0L
 
     var scan by mutableStateOf<ScanState?>(null)
         private set
     var scanStatus by mutableStateOf("選擇照片、影片或開啟鏡頭後會自動掃描。")
         private set
-    var detections by mutableStateOf<List<Poly>>(emptyList())
+    var detections by mutableStateOf<List<DetBox>>(emptyList())
         private set
+
+    /** 給畫面與 TalkBack 的「偵測到：機車、行人」。 */
+    val detectedText: String?
+        get() = detections.map { it.label }.distinct().takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "偵測到：")
     var analysis by mutableStateOf<Analysis?>(null)
         private set
     var grid by mutableStateOf<Grid?>(null)
@@ -501,12 +544,22 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     private var lastAlertAt = 0L
     private var judgedScan: ScanState? = null
 
-    private fun ensureDetector() {
-        if (detector != null) return
-        viewModelScope.launch(segDispatcher) {
-            try { detector = MediaPipeObstacleDetector(getApplication()) } catch (t: Throwable) {
-                withContext(Dispatchers.Main) { notice = "物件框模型載入失敗：${t.message}"; boxesOn = false }
-            }
+    /** 在 detExecutor 上呼叫。只保留 CocoLabels 裡的障礙物與會移動的物體。 */
+    private fun detect(bmp: Bitmap): List<DetBox> {
+        val d = detector ?: try {
+            MediaPipeObstacleDetector(getApplication()).also { detector = it }
+        } catch (t: Throwable) {
+            viewModelScope.launch { notice = "物件偵測模型載入失敗：${t.message}"; boxesOn = false }
+            return emptyList()
+        }
+        // MediaPipe 用完會回收傳進去的 Bitmap；人行道掃描可能同時在用同一張，所以給它一份複本
+        val copy = bmp.copy(Bitmap.Config.ARGB_8888, false) ?: return emptyList()
+        return d.detect(copy, System.currentTimeMillis()).mapNotNull { o ->
+            val info = CocoLabels.lookup(o.labelEn) ?: return@mapNotNull null
+            val b = o.box
+            val l = (b.left * bmp.width).toDouble(); val t = (b.top * bmp.height).toDouble()
+            val r = (b.right * bmp.width).toDouble(); val bt = (b.bottom * bmp.height).toDouble()
+            DetBox(listOf(Pt(l, t), Pt(r, t), Pt(r, bt), Pt(l, bt)), info.nameZh, info.role == ObjectRole.MOVING)
         }
     }
 
@@ -539,20 +592,16 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
                     ScanInput(r.labels, summary.sidewalk, summary.painted, region),
                     summary.sidewalk, summary.painted, region, frameSec, c, System.currentTimeMillis(),
                 )
-                val boxes = if (boxesOn) detector?.let { d ->
-                    d.detect(bmp, System.currentTimeMillis()).map { o ->
-                        val b = o.box
-                        val l = b.left * bmp.width; val t = b.top * bmp.height
-                        val rr = b.right * bmp.width; val bb = b.bottom * bmp.height
-                        listOf(Pt(l.toDouble(), t.toDouble()), Pt(rr.toDouble(), t.toDouble()), Pt(rr.toDouble(), bb.toDouble()), Pt(l.toDouble(), bb.toDouble()))
-                    }
-                }.orEmpty() else emptyList()
                 describe(k, st, summary.possibleObstacles, frameSec)
+                st
+            }.let { st ->
+                // 即時鏡頭的物件偵測在 onLiveFrame 另外跑；照片、影片在這裡跑一次
+                val boxes = if (boxesOn && k != SourceKind.LIVE) withContext(detDispatcher) { detect(bmp) } else null
                 st to boxes
             }
             if (kind != k || calib !== c) return // 期間換了來源或校正
             scan = state
-            detections = boxes
+            if (boxes != null) detections = boxes
             if (k == SourceKind.LIVE) handleLiveScan(state) else reanalyze()
         } catch (t: Throwable) {
             Log.w(TAG, "掃描失敗", t)
@@ -617,7 +666,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         val s = currentScan()
         val a = JudgeEngine.analyze(
             k, calib, params, s?.input, s?.frameSec, annotations,
-            if (boxesOn) detections else emptyList(),
+            if (boxesOn) detections.map { it.poly } else emptyList(),
         )
         analysis = a
         grid = a.grid
@@ -930,11 +979,10 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         playJob?.cancel()
         voice.shutdown()
         video?.close()
-        segExecutor.execute {
-            segmenter?.close()
-            detector?.close()
-        }
+        segExecutor.execute { segmenter?.close() }
         segExecutor.shutdown()
+        detExecutor.execute { detector?.close() }
+        detExecutor.shutdown()
     }
 
     private companion object {

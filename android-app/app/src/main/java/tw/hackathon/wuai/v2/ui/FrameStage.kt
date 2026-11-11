@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -115,6 +116,8 @@ private fun DrawScope.drawLayers(vm: V2ViewModel, fit: FrameFit, layers: StageLa
         if (close) close()
     }
     val dp = density
+    // 在繪製階段讀取：每收到一幀相機畫面就重畫，連帶讓底下的相機預覽更新
+    @Suppress("UNUSED_VARIABLE") val tick = vm.liveTick
 
     // 掃描到的人行道（白色點；疑似標線用白色斜線）
     val s = vm.scan
@@ -190,9 +193,26 @@ private fun DrawScope.drawLayers(vm: V2ViewModel, fit: FrameFit, layers: StageLa
         }
     }
     // 物件框（藍色虛線，框內保留未知）
+    // 物件框：會移動的（行人、狗）＝藍虛線；其他物體＝黃實線（是否擋住輪椅要看通行判斷）
     if (layers.detections && vm.boxesOn) {
-        vm.detections.forEach {
-            drawPath(poly(it), V2Colors.Blue, style = Stroke(3 * dp, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10 * dp, 7 * dp))))
+        val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 15 * dp
+            isFakeBoldText = true
+            color = android.graphics.Color.rgb(11, 12, 14)
+        }
+        vm.detections.forEach { d ->
+            val color = if (d.moving) V2Colors.Blue else V2Colors.Yellow
+            val effect = if (d.moving) PathEffect.dashPathEffect(floatArrayOf(10 * dp, 7 * dp)) else null
+            drawPath(poly(d.poly), Color.Black.copy(alpha = 0.55f), style = Stroke(7 * dp))
+            drawPath(poly(d.poly), color, style = Stroke(4 * dp, pathEffect = effect))
+            val label = if (d.moving) "${d.label}・會移動" else d.label
+            val x = fit.toViewX(d.poly.minOf { it.x }).coerceAtLeast(0f)
+            val top = fit.toViewY(d.poly.minOf { it.y })
+            val w = text.measureText(label) + 16 * dp
+            val h = 24 * dp
+            val y = (top - h - 2 * dp).coerceAtLeast(0f)
+            drawRect(color, Offset(x, y), androidx.compose.ui.geometry.Size(w, h))
+            drawContext.canvas.nativeCanvas.drawText(label, x + 8 * dp, y + h - 7 * dp, text)
         }
     }
     // 候選動線（白色粗線）與瓶頸截面（紅線）
