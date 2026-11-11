@@ -10,3 +10,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 ~$*
+
+# 自訓模型：影片、抽出的畫面、標註、訓練結果都可能拍到人臉與車牌，不進版本控制
+training/videos/
+training/data/
+training/runs/
+training/.venv/
+*.pt
