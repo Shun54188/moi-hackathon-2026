@@ -198,7 +198,9 @@ fun CalibrateScreen(vm: V2ViewModel) {
                         WeightedButton("完成校正", {}, weight = 1.3f, minHeight = 76.dp, sub = "點完四角" + if (vm.kind == SourceKind.LIVE) "並勾選後可按" else "後可按")
                     }
                 }
-                if (vm.kind == SourceKind.LIVE || vm.kind == SourceKind.IMAGE) {
+                if (vm.kind == SourceKind.LIVE) {
+                    SecondaryButton("改用自動校正（不用貼膠帶）", { vm.useAutoCalibration() }, sub = "依手機傾斜角度與離地高度 ${vm.phoneHeightCm.toInt()} 公分換算，到「設定」可改高度")
+                } else if (vm.kind == SourceKind.IMAGE) {
                     SecondaryButton("先不校正，直接看偵測", { vm.skipCalibration() }, sub = "會偵測物體與人行道；通行寬度顯示「無法確認」")
                 }
                 BodyText("先停下並固定鏡頭。移動支架、換到不同坡度或寬度的路面，要重新校正。", size = 14, color = V2Colors.Muted)
@@ -278,10 +280,11 @@ fun JudgeScreen(vm: V2ViewModel) {
                 } else {
                     SecondaryButton("收起按鈕，看大畫面", { collapsed = true })
                     vm.reportMsg?.let { BodyText(it, bold = true) }
-                    if (live && !vm.calibReady) {
-                        PrimaryButton(
-                            "地面校正，開始判斷通行寬度", { vm.go(Screen.CALIBRATE) }, minHeight = 64.dp,
-                            sub = "目前只偵測物體與人行道；校正後才判斷輪椅能不能過",
+                    if (live) {
+                        vm.autoStatus?.let { BodyText(it, size = 14, color = V2Colors.Text, bold = true) }
+                        SecondaryButton(
+                            if (vm.autoActive || vm.autoCalibOn) "精準校正（貼膠帶，選用）" else "重新精準校正", { vm.go(Screen.CALIBRATE) },
+                            sub = if (vm.autoActive) "目前用自動校正：依手機傾斜角度與離地高度換算" else null,
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

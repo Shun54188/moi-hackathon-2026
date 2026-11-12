@@ -62,7 +62,8 @@ fun GuideScreen(vm: V2ViewModel) {
                             color = V2Colors.Muted2, fontSize = 15.sp,
                         )
                         Text(vm.guideText, color = V2Colors.Text, fontSize = 28.sp, fontWeight = FontWeight.Black, lineHeight = 36.sp)
-                        if (vm.calibReady && vm.judgeView != null) {
+                        vm.autoStatus?.let { Text(it, color = V2Colors.Muted2, fontSize = 13.sp) }
+                        if (vm.calibReady && vm.judgeView != null && vm.guideUser != GuideUser.BLIND) {
                             Text("通行寬度：${vm.judgeView!!.title}", color = V2Colors.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -91,8 +92,8 @@ fun GuideScreen(vm: V2ViewModel) {
                     }
                     if (vm.guideUser != GuideUser.BLIND && !vm.calibReady) {
                         SecondaryButton(
-                            "地面校正（輪椅支架固定後做一次）", { vm.go(Screen.CALIBRATE) },
-                            sub = "做完會多報「通行空間不足」",
+                            "精準校正（貼膠帶，選用）", { vm.go(Screen.CALIBRATE) },
+                            sub = "自動校正抓不到地面時使用",
                         )
                     }
                     Text(

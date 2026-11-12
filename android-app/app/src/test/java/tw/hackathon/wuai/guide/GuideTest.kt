@@ -77,6 +77,26 @@ class GuideTest {
         assertNull(s.stable)
     }
 
+    // ── 有校正時用地面公分 ──
+    @Test fun `地面座標：遠近依公尺、方位依是否碰到行進路線`() {
+        val fp = GuideAssessor.Footprint(-20.0, 30.0, 100.0)
+        assertEquals(GuideCue(Direction.FRONT, Band.NEAR, "機車", false), GuideAssessor.classifyGround("機車", false, fp))
+        assertEquals(Band.MID, GuideAssessor.classifyGround("機車", false, fp.copy(y = 200.0))!!.band)
+        assertEquals(Band.FAR, GuideAssessor.classifyGround("機車", false, fp.copy(y = 450.0))!!.band)
+        assertNull("6 公尺外不報", GuideAssessor.classifyGround("機車", false, fp.copy(y = 650.0)))
+        assertEquals(Direction.RIGHT, GuideAssessor.classifyGround("機車", false, GuideAssessor.Footprint(60.0, 120.0, 200.0))!!.direction)
+        assertEquals(Direction.LEFT, GuideAssessor.classifyGround("機車", false, GuideAssessor.Footprint(-120.0, -60.0, 200.0))!!.direction)
+        assertNull("離路線很遠的側邊物體不報", GuideAssessor.classifyGround("機車", false, GuideAssessor.Footprint(250.0, 300.0, 200.0)))
+    }
+
+    @Test fun `有地面座標就用地面判斷，換不出來才用畫面比例`() {
+        val o = obj("椅子", 0.1, 0.6, 0.2, 0.9) // 畫面左側
+        val cues = GuideAssessor.cues(listOf(o), null, footprint = { GuideAssessor.Footprint(-10.0, 20.0, 120.0) })
+        assertEquals(Direction.FRONT, cues.single().direction)
+        val fallback = GuideAssessor.cues(listOf(o), null, footprint = { null })
+        assertEquals(Direction.LEFT, fallback.single().direction)
+    }
+
     // ── 認不出但擋住 ──
     private fun groundMask(blockFromRow: Int?): Mask {
         val w = 40; val h = 40

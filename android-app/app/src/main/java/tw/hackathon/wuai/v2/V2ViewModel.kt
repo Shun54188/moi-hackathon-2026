@@ -37,6 +37,7 @@ import tw.hackathon.wuai.guide.UnknownObstacle
 import tw.hackathon.wuai.guide.Vibe
 import tw.hackathon.wuai.detect.ObstacleDetector
 import tw.hackathon.wuai.judge.Analysis
+import tw.hackathon.wuai.judge.AutoCalibration
 import tw.hackathon.wuai.judge.AnnotatedObstacle
 import tw.hackathon.wuai.judge.Annotate
 import tw.hackathon.wuai.judge.AnnotateStep
@@ -207,6 +208,11 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun resetSource(k: SourceKind) {
         playing = false
+        if (k != SourceKind.LIVE) gravitySensor.stop()
+        autoCalibOn = false
+        autoActive = false
+        autoStatus = null
+        autoPose = null
         closeDialog()
         userSettings?.let { if (k != SourceKind.DEMO) { settings = it; userSettings = null } }
         kind = k
@@ -233,7 +239,8 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         frame = null
         scanStatus = "正在開啟鏡頭，會自動掃描人行道並偵測物體。第一次要載入模型，約需幾秒。"
         judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, Reason.LIVE_CALIBRATION_REQUIRED), "鏡頭掃描＋地面校正")
-        go(Screen.CALIBRATE)
+        startAutoCalibration()
+        go(Screen.JUDGE) // 自動校正：不用貼膠帶、不用點四角；要更準可按「精準校正」
     }
 
     fun startDemo(key: DemoScenes.Key) {
@@ -291,6 +298,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
             if (liveSize != size) liveSize = size
             liveTick++ // 每一幀讓疊圖重畫一次，相機預覽（TextureView）才會跟著更新
             pendingSaved?.let { if (it.size == size) applySavedCalibration(it) }
+            updateAutoCalibration(size)
         }
         val now = System.currentTimeMillis()
         if (kind != SourceKind.LIVE) return
@@ -331,6 +339,15 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     fun addCalibPoint(p: Pt) {
+        if (autoActive || autoCalibOn) {
+            // 使用者開始手動點四角：改成精準模式，清掉自動產生的校正
+            autoCalibOn = false
+            autoActive = false
+            autoStatus = null
+            calibPts.clear()
+            calib = null
+            liveConfirmed = false
+        }
         if (calibPts.size >= 4) { calibPts.clear(); calib = null }
         calibPts.add(p)
         if (calibPts.size == 4) rebuildCalibration(quiet = false)
@@ -690,6 +707,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleLiveScan(s: ScanState) {
         val c = calib ?: return
         if (!liveConfirmed) return
+        if (guideOn && guideUser == GuideUser.BLIND) return // 視障者用校正算距離與方位，不判斷輪椅寬度
         val p = params
         val la = assessLiveScan(s.input, c, p)
         val report = LiveReport.update(liveReport, la.result.status)
@@ -1050,6 +1068,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         guideOn = true
         guideText = "導引中，未偵測到已知障礙物"
         pendingSaved = if (guideUser != GuideUser.BLIND) loadSavedCalibration() else null
+        startAutoCalibration()
         scanStatus = "正在開啟鏡頭並載入辨識模型…"
         judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, Reason.LIVE_CALIBRATION_REQUIRED), "鏡頭掃描＋地面校正")
         go(Screen.GUIDE)
@@ -1089,7 +1108,18 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         lastGuideObjects = objs
-        val top = GuideAssessor.cues(objs, unknownBand).firstOrNull()
+        val c = calib
+        val footprint: ((GuideObject) -> GuideAssessor.Footprint?)? = c?.let { cal ->
+            { o ->
+                val y = o.bottom * h
+                val l = cal.imageToGround(Pt(o.left * w, y))
+                val r = cal.imageToGround(Pt(o.right * w, y))
+                if (l == null || r == null) null
+                else GuideAssessor.Footprint(minOf(l.x, r.x), maxOf(l.x, r.x), (l.y + r.y) / 2)
+            }
+        }
+        val halfPath = if (guideUser == GuideUser.BLIND) 40.0 else params.requiredCm / 2
+        val top = GuideAssessor.cues(objs, unknownBand, footprint, halfPath).firstOrNull()
         val u = guideSpeaker.offer(top, System.currentTimeMillis())
         guideText = guideSpeaker.stable?.message ?: "導引中，未偵測到已知障礙物"
         if (u != null) {
@@ -1129,6 +1159,8 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun applySavedCalibration(s: SavedCalib) {
         pendingSaved = null
+        autoCalibOn = false
+        autoActive = false
         settings = settings.copy(rectWidthCm = s.rect.widthCm, rectLengthCm = s.rect.lengthCm, nearCm = s.rect.nearCm)
         calibPts.clear()
         calibPts.addAll(s.pts)
@@ -1161,6 +1193,97 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         if (vib?.hasVibrator() == true) vib.vibrate(VibrationEffect.createWaveform(pattern, -1))
     }
 
+    // ── 自動校正（重力感測器＋鏡頭焦距＋手機離地高度）──────
+    /** 使用者沒設定過離地高度時，依身分給預設值。 */
+    private fun defaultHeight(u: GuideUser) = when (u) {
+        GuideUser.BLIND -> 120.0     // 胸前
+        GuideUser.WHEELCHAIR -> 80.0 // 輪椅扶手
+        GuideUser.STROLLER -> 100.0  // 嬰兒車把手
+    }
+
+    var phoneHeightCm by mutableDoubleStateOf(
+        if (prefs.contains("phoneHeight")) prefs.getFloat("phoneHeight", 100f).toDouble() else defaultHeight(guideUser),
+    )
+        private set
+
+    fun setPhoneHeight(cm: Double) {
+        phoneHeightCm = cm.coerceIn(30.0, 200.0)
+        prefs.edit().putFloat("phoneHeight", phoneHeightCm.toFloat()).apply()
+        autoPose = null // 下一幀用新高度重算
+    }
+
+    /** 鏡頭模式是否使用自動校正（手動點四角時關閉）。 */
+    var autoCalibOn by mutableStateOf(false)
+        private set
+    /** 目前的校正是自動產生的。 */
+    var autoActive by mutableStateOf(false)
+        private set
+    /** 給畫面顯示的自動校正狀態，例如「自動校正：離地 80 公分・往下 35°」。 */
+    var autoStatus by mutableStateOf<String?>(null)
+        private set
+
+    @Volatile private var pose: AutoCalibration.Pose? = null
+    private var autoPose: AutoCalibration.Pose? = null
+    private var lastAutoAt = 0L
+    private val focalPerLong: Double? by lazy { CameraIntrinsics.focalPerLongSide(getApplication()) }
+    private val gravitySensor = GravitySensor(app) { p -> pose = p }
+
+    private fun startAutoCalibration() {
+        autoCalibOn = true
+        autoActive = false
+        autoPose = null
+        autoStatus = "自動校正：等待手機姿態…"
+        if (!prefs.contains("phoneHeight")) phoneHeightCm = defaultHeight(guideUser)
+        gravitySensor.start()
+    }
+
+    /** 改回自動校正（從精準校正畫面）。 */
+    fun useAutoCalibration() {
+        calibPts.clear()
+        calib = null
+        liveConfirmed = false
+        startAutoCalibration()
+        if (screen == Screen.CALIBRATE) {
+            if (guideOn) back() else { backStack.removeAt(backStack.lastIndex); go(Screen.JUDGE) }
+        }
+    }
+
+    /** 每一幀（主執行緒）呼叫：姿態變化超過 3 度、或還沒有校正時重算。 */
+    private fun updateAutoCalibration(size: ImageSize) {
+        if (kind != SourceKind.LIVE || !autoCalibOn) return
+        val p = pose ?: return
+        val now = System.currentTimeMillis()
+        if (calib != null && autoActive && !AutoCalibration.changedEnough(autoPose, p)) return
+        if (now - lastAutoAt < 800) return
+        lastAutoAt = now
+        val longSide = maxOf(size.width, size.height)
+        val f = focalPerLong?.let { it * longSide } ?: AutoCalibration.defaultFocalPx(longSide)
+        val r = AutoCalibration.build(size, f, phoneHeightCm, p, widthCm = maxOf(120.0, params.requiredCm + 30))
+        if (r == null) {
+            if (autoActive) {
+                calibPts.clear()
+                calib = null
+                liveConfirmed = false
+                autoActive = false
+                resetLive(Reason.LIVE_CALIBRATION_REQUIRED)
+            }
+            autoPose = null
+            autoStatus = if (p.pitchDeg < 5) "自動校正：請把鏡頭略往下，對著前方地面" else "自動校正：看不到夠多的地面，請把鏡頭往前抬一點"
+            return
+        }
+        val first = calib == null || !autoActive
+        autoPose = p
+        settings = settings.copy(rectWidthCm = r.rect.widthCm, rectLengthCm = r.rect.lengthCm, nearCm = r.rect.nearCm)
+        calibPts.clear()
+        calibPts.addAll(r.imagePts)
+        calib = r.calibration
+        liveConfirmed = true
+        autoActive = true
+        autoStatus = "自動校正：離地 ${phoneHeightCm.toInt()} 公分・往下 ${p.pitchDeg.toInt()}°" +
+            if (focalPerLong == null) "（鏡頭視角用預設值）" else ""
+        if (first) resetLive(Reason.LIVE_SCANNING)
+    }
+
     // ── 其他 ─────────────────────────────────────────────
     private fun vibrate() {
         val ctx = getApplication<Application>()
@@ -1180,6 +1303,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        gravitySensor.stop()
         watchJob?.cancel()
         playJob?.cancel()
         voice.shutdown()

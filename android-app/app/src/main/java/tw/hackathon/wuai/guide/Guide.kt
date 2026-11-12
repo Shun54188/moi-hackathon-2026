@@ -119,9 +119,47 @@ object GuideAssessor {
         return GuideCue(dir, band, o.label, o.moving)
     }
 
-    /** 所有物體＋「認不出但擋住」→ 依重要性排序。 */
-    fun cues(objects: List<GuideObject>, unknownBlock: Band?): List<GuideCue> {
-        val list = objects.mapNotNull { classify(it) }.toMutableList()
+    /** 物體貼地處的地面座標（公分）：左右兩端的 x 與往前的距離 y。 */
+    data class Footprint(val leftX: Double, val rightX: Double, val y: Double)
+
+    /**
+     * 有校正（自動或手動）時，用地面公分判斷：
+     *  - 遠近：1.5 公尺內「很近」、3 公尺內「前面」、6 公尺內「較遠」
+     *  - 方位：物體左右範圍碰到行進路線（中線左右各 [halfPathCm]）＝前方，否則左前／右前
+     */
+    fun classifyGround(label: String, moving: Boolean, f: Footprint, halfPathCm: Double = 45.0): GuideCue? {
+        if (f.y < 0 || f.y > 600) return null
+        val band = when {
+            f.y < 150 -> Band.NEAR
+            f.y < 300 -> Band.MID
+            else -> Band.FAR
+        }
+        val dir = when {
+            f.rightX >= -halfPathCm && f.leftX <= halfPathCm -> Direction.FRONT
+            f.rightX < -halfPathCm -> Direction.LEFT
+            else -> Direction.RIGHT
+        }
+        if (dir != Direction.FRONT) {
+            val gap = if (dir == Direction.LEFT) -halfPathCm - f.rightX else f.leftX - halfPathCm
+            if (band == Band.FAR || gap > 150) return null // 遠處或離路線 1.5 公尺以上的兩側物體不影響行走
+        }
+        return GuideCue(dir, band, label, moving)
+    }
+
+    /**
+     * 所有物體＋「認不出但擋住」→ 依重要性排序。
+     * @param footprint 有校正時把物體換成地面座標（換不出來就退回用畫面比例判斷）
+     */
+    fun cues(
+        objects: List<GuideObject>,
+        unknownBlock: Band?,
+        footprint: ((GuideObject) -> Footprint?)? = null,
+        halfPathCm: Double = 45.0,
+    ): List<GuideCue> {
+        val list = objects.mapNotNull { o ->
+            val f = footprint?.invoke(o)
+            if (f != null) classifyGround(o.label, o.moving, f, halfPathCm) else classify(o)
+        }.toMutableList()
         if (unknownBlock != null && list.none { it.direction == Direction.FRONT && !it.moving }) {
             list += GuideCue(Direction.FRONT, unknownBlock, "東西擋住", moving = false, unknown = true)
         }

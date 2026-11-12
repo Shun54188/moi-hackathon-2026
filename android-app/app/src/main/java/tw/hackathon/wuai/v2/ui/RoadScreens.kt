@@ -312,8 +312,22 @@ fun SettingsScreen(vm: V2ViewModel) {
                 sub = if (u == tw.hackathon.wuai.guide.GuideUser.BLIND) "語音報方位與遠近，不需要校正" else "也可在支架固定後做一次地面校正，多報「通行空間不足」",
             )
         }
+        SectionTitle("手機離地高度（自動校正用）")
+        BodyText("手機鏡頭離地面多高。量一次填好，開鏡頭就能自動判斷距離與通行寬度，不用貼膠帶。", size = 14, color = V2Colors.Muted)
+        Surface(color = V2Colors.Card, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(2.dp, V2Colors.Line)) {
+            Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${vm.phoneHeightCm.toInt()} 公分", color = V2Colors.Text, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                SecondaryButton("−", { vm.setPhoneHeight(vm.phoneHeightCm - 5) }, fill = false, description = "離地高度減少 5 公分")
+                SecondaryButton("＋", { vm.setPhoneHeight(vm.phoneHeightCm + 5) }, fill = false, description = "離地高度增加 5 公分")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WeightedButton("輪椅扶手 80", { vm.setPhoneHeight(80.0) }, selected = vm.phoneHeightCm == 80.0)
+            WeightedButton("嬰兒車 100", { vm.setPhoneHeight(100.0) }, selected = vm.phoneHeightCm == 100.0)
+            WeightedButton("胸前 120", { vm.setPhoneHeight(120.0) }, selected = vm.phoneHeightCm == 120.0)
+        }
         if (vm.hasSavedCalibration) {
-            SecondaryButton("清除已儲存的地面校正", { vm.forgetCalibration() }, danger = true)
+            SecondaryButton("清除已儲存的精準校正（改回自動）", { vm.forgetCalibration() }, danger = true)
         }
         SectionTitle("行動方式（系統自動套用通行門檻）")
         vm.config.profiles.forEach { p ->
