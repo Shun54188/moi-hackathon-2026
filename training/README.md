@@ -22,7 +22,7 @@
 | 4. 人工檢查修正標註 | 你和組員 | 標註工具（X-AnyLabeling） | ⬜ **草稿版 v0 跳過**；下一步先檢查 test 集 |
 | 5. 訓練 | Claude | RTX 5090：`python train.py` | ✅ 11-12 草稿版 v1：YOLO11n、YOLO11s |
 | 6. 驗證、轉成手機格式 | Claude | `python export.py`、`python thresholds.py` | ✅ `export/wuai_yolo11n.onnx`、`wuai_yolo11s.onnx`＋每類門檻，結果見 **[TRAINING_REPORT.md](TRAINING_REPORT.md)** |
-| 7. 放進 App | Claude（另一台） | — | ⬜ |
+| 7. 放進 App | Claude（另一台） | Gradle `copyYoloModel` 自動複製 | ✅ 11-12：App 優先使用 `wuai_yolo11n.onnx`＋每類門檻；雜物、垃圾桶、圍籬只唸「障礙物」；Redmi Note 11S 5G 每次約 0.31 秒 |
 
 ---
 

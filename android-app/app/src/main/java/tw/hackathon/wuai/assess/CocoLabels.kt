@@ -48,6 +48,14 @@ object CocoLabels {
         "traffic light" to LabelInfo("號誌桿", ObjectRole.OBSTACLE),
         "horse" to LabelInfo("馬", ObjectRole.MOVING),
         "bird" to LabelInfo("鳥", ObjectRole.MOVING),
+
+        // 自訓 YOLO 模型（training/classes.yaml）新增的類別；motorcycle、bicycle、car、person 沿用上面
+        "sign" to LabelInfo("招牌", ObjectRole.OBSTACLE),
+        "goods" to LabelInfo("雜物", ObjectRole.OBSTACLE),
+        "cone" to LabelInfo("三角錐", ObjectRole.OBSTACLE),
+        "trash_bin" to LabelInfo("垃圾桶", ObjectRole.OBSTACLE),
+        "barrier" to LabelInfo("圍籬", ObjectRole.OBSTACLE),
+        "stall" to LabelInfo("攤販桌椅", ObjectRole.OBSTACLE),
     )
 
     fun lookup(labelEn: String): LabelInfo? = table[labelEn.trim().lowercase()]

@@ -19,6 +19,15 @@ v2 的目標是涵蓋 [AI_race 網頁原型 v0.3.3](https://robert881125.github.
 - 物件偵測改用 EfficientDet-Lite2（門檻 0.35）。Redmi Note 11S 5G 實測每次約 0.2～0.35 秒。
 - 程式：`guide/Guide.kt`（純 Kotlin，10 個單元測試）、`v2/ui/GuideScreen.kt`。
 
+## 0-2. 自訓障礙物模型（11-12 接上）
+
+- 導引與鏡頭判斷的物件偵測，**優先使用自訓 YOLO11n**（`training/export/wuai_yolo11n.onnx`，台灣馬公、台北騎樓街景訓練），認得機車、自行車、汽車、行人、**招牌、雜物、三角錐、垃圾桶、圍籬、攤販桌椅**。找不到或載入失敗才退回 EfficientDet-Lite2。
+- 編譯時 Gradle 任務 `copyYoloModel` 會把模型、類別（`wuai_yolo_labels.json`）、每類門檻（`wuai_yolo11n_thresholds.json`）從 `training/export` 複製進 assets。換新模型只要更新 `training/export` 再編譯。
+- 前後處理：`detect/YoloDecode.kt`（letterbox、解碼 [1,14,8400]、每類 NMS，純 Kotlin，3 個單元測試）、`detect/YoloOnnxDetector.kt`（ONNX Runtime）。
+- 雜物、垃圾桶、圍籬準確度還不夠（見訓練報告），一律唸「障礙物」不唸名稱。
+- 導引畫面最下方會顯示「辨識模型：自訓 YOLO11n（台灣騎樓）」。Redmi Note 11S 5G 實測每次約 0.31 秒。
+- 模型標註尚未人工檢查（草稿版），分數與限制見 [training/TRAINING_REPORT.md](../training/TRAINING_REPORT.md)。
+
 ## 0. v2 新功能（對照 AI_race）
 
 | 設計畫面 | 功能 | 程式 |

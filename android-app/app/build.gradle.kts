@@ -132,4 +132,13 @@ val downloadLite2 = tasks.register("downloadLite2") {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadModel, downloadSegModel, downloadLite2) }
+// 自訓障礙物模型（RTX 5090 訓練，見 training/TRAINING_REPORT.md）：從 training/export 複製進 assets
+val copyYoloModel = tasks.register<Copy>("copyYoloModel") {
+    description = "把 training/export 的自訓 YOLO 模型、類別、每類門檻複製到 assets"
+    from(rootProject.file("../training/export")) {
+        include("wuai_yolo11n.onnx", "wuai_yolo_labels.json", "wuai_yolo11n_thresholds.json")
+    }
+    into(file("src/main/assets"))
+}
+
+tasks.named("preBuild") { dependsOn(downloadModel, downloadSegModel, downloadLite2, copyYoloModel) }

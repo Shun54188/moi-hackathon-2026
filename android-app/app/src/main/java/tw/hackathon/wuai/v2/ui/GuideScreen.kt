@@ -96,7 +96,7 @@ fun GuideScreen(vm: V2ViewModel) {
                         )
                     }
                     Text(
-                        "輔助提醒，請搭配白手杖、導盲犬或照常注意路況。影像只在手機內處理。",
+                        "輔助提醒，請搭配白手杖、導盲犬或照常注意路況。影像只在手機內處理。\n辨識模型：${vm.detectorName}",
                         color = V2Colors.Muted, fontSize = 13.sp,
                     )
                 }

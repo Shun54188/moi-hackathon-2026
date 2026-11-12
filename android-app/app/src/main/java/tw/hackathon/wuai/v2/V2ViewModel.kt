@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import tw.hackathon.wuai.assess.CocoLabels
 import tw.hackathon.wuai.assess.ObjectRole
 import tw.hackathon.wuai.detect.MediaPipeObstacleDetector
+import tw.hackathon.wuai.detect.YoloOnnxDetector
 import tw.hackathon.wuai.guide.Band
 import tw.hackathon.wuai.guide.GuideAssessor
 import tw.hackathon.wuai.guide.GuideObject
@@ -559,13 +560,31 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     private var lastAlertAt = 0L
     private var judgedScan: ScanState? = null
 
+    /** 優先用自訓模型（台灣騎樓街景，認得招牌、三角錐、攤販桌椅…）；沒有或載入失敗就退回 EfficientDet。 */
+    private fun createDetector(): ObstacleDetector {
+        val app = getApplication<Application>()
+        if (YoloOnnxDetector.available(app)) {
+            try {
+                return YoloOnnxDetector(app).also { viewModelScope.launch { detectorName = "自訓 YOLO11n（台灣騎樓）" } }
+            } catch (t: Throwable) {
+                Log.w(TAG, "自訓模型載入失敗，改用 EfficientDet", t)
+            }
+        }
+        viewModelScope.launch { detectorName = "EfficientDet（COCO）" }
+        return try {
+            MediaPipeObstacleDetector(app, LITE2, 0.35f, 15)
+        } catch (t: Throwable) {
+            MediaPipeObstacleDetector(app, MediaPipeObstacleDetector.MODEL_ASSET, 0.4f, 15)
+        }
+    }
+
     /** 在 detExecutor 上呼叫。只保留 CocoLabels 裡的障礙物與會移動的物體。 */
     private fun detect(bmp: Bitmap): List<DetBox> {
         val d = detector ?: try {
-            // v2 用較準的 Lite2、門檻放寬到 0.35；載入失敗就退回 Lite0
-            runCatching { MediaPipeObstacleDetector(getApplication(), LITE2, 0.35f, 15) }
-                .getOrElse { MediaPipeObstacleDetector(getApplication(), MediaPipeObstacleDetector.MODEL_ASSET, 0.4f, 15) }
-                .also { detector = it }
+            createDetector().also {
+                detector = it
+                Log.i(TAG, "物件偵測模型：$detectorName")
+            }
         } catch (t: Throwable) {
             viewModelScope.launch { notice = "物件偵測模型載入失敗：${t.message}"; boxesOn = false }
             return emptyList()
@@ -582,8 +601,10 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
             val b = o.box
             val l = (b.left * bmp.width).toDouble(); val t = (b.top * bmp.height).toDouble()
             val r = (b.right * bmp.width).toDouble(); val bt = (b.bottom * bmp.height).toDouble()
-            // 信心不足時不猜名稱（例如披著外套的椅子被認成床墊），改說「障礙物」
-            val sure = o.score >= SURE_SCORE
+            // 不確定時不猜名稱，改說「障礙物」：
+            //  - 自訓模型：已用每類門檻過濾；雜物、垃圾桶、圍籬準確度還不夠，一律說「障礙物」
+            //  - EfficientDet：信心低於 0.5（例如披著外套的椅子被認成床墊）
+            val sure = if (d is YoloOnnxDetector) o.labelEn !in YoloOnnxDetector.WEAK else o.score >= SURE_SCORE
             DetBox(
                 listOf(Pt(l, t), Pt(r, t), Pt(r, bt), Pt(l, bt)),
                 if (sure) info.nameZh else "障礙物",
@@ -1013,6 +1034,9 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     private val guideSpeaker = GuideSpeaker()
     @Volatile private var unknownBand: Band? = null
     private var detectCount = 0L
+    /** 目前使用的物件偵測模型（顯示在導引畫面，方便測試時確認）。 */
+    var detectorName by mutableStateOf("載入中")
+        private set
     @Volatile private var lastGuideObjects: List<GuideObject> = emptyList()
 
     fun startGuide() {
