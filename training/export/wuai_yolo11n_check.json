@@ -30,36 +30,36 @@
     "barrier",
     "stall"
   ],
-  "cpu_ms_per_image": 14.7,
+  "cpu_ms_per_image": 15.7,
   "checks": [
     {
       "image": "magong_-hvcF2OB_MA_01572.6s.jpg",
-      "pytorch_boxes": 12,
-      "onnx_boxes": 12,
+      "pytorch_boxes": 16,
+      "onnx_boxes": 16,
       "mean_iou": 0.999
     },
     {
       "image": "magong_hUljEp2hprA_01802.8s.jpg",
-      "pytorch_boxes": 7,
-      "onnx_boxes": 7,
-      "mean_iou": 1.0
-    },
-    {
-      "image": "taipei_1Q6Kpw70pcU_02605.6s.jpg",
       "pytorch_boxes": 6,
       "onnx_boxes": 6,
       "mean_iou": 1.0
     },
     {
+      "image": "taipei_1Q6Kpw70pcU_02605.6s.jpg",
+      "pytorch_boxes": 5,
+      "onnx_boxes": 5,
+      "mean_iou": 1.0
+    },
+    {
       "image": "taipei_XwNGQNQUF4E_02966.0s.jpg",
-      "pytorch_boxes": 9,
-      "onnx_boxes": 9,
-      "mean_iou": 0.999
+      "pytorch_boxes": 7,
+      "onnx_boxes": 7,
+      "mean_iou": 1.0
     },
     {
       "image": "taipei_ZnYsvjvxyP8_01567.6s.jpg",
-      "pytorch_boxes": 34,
-      "onnx_boxes": 34,
+      "pytorch_boxes": 38,
+      "onnx_boxes": 38,
       "mean_iou": 1.0
     }
   ]

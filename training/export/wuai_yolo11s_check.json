@@ -30,12 +30,12 @@
     "barrier",
     "stall"
   ],
-  "cpu_ms_per_image": 28.6,
+  "cpu_ms_per_image": 25.9,
   "checks": [
     {
       "image": "magong_-hvcF2OB_MA_01572.6s.jpg",
-      "pytorch_boxes": 15,
-      "onnx_boxes": 15,
+      "pytorch_boxes": 14,
+      "onnx_boxes": 14,
       "mean_iou": 0.999
     },
     {
@@ -46,20 +46,20 @@
     },
     {
       "image": "taipei_1Q6Kpw70pcU_02605.6s.jpg",
-      "pytorch_boxes": 10,
-      "onnx_boxes": 10,
+      "pytorch_boxes": 6,
+      "onnx_boxes": 6,
       "mean_iou": 1.0
     },
     {
       "image": "taipei_XwNGQNQUF4E_02966.0s.jpg",
-      "pytorch_boxes": 9,
-      "onnx_boxes": 9,
-      "mean_iou": 0.999
+      "pytorch_boxes": 8,
+      "onnx_boxes": 8,
+      "mean_iou": 1.0
     },
     {
       "image": "taipei_ZnYsvjvxyP8_01567.6s.jpg",
-      "pytorch_boxes": 41,
-      "onnx_boxes": 41,
+      "pytorch_boxes": 35,
+      "onnx_boxes": 35,
       "mean_iou": 1.0
     }
   ]

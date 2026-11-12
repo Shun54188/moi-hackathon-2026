@@ -15,6 +15,9 @@
   python autolabel.py --preview 24     # 先抽 24 張畫框到 data/preview/ 給人看，不寫標註
   python autolabel.py                  # 全部標註（可中斷，再執行會接著做）
   python autolabel.py --overwrite      # 重新標註（會蓋掉既有標註，人工修正過的不要用）
+  python autolabel.py --only goods,trash_bin,barrier,stall --candidates data/candidates.jsonl
+                                       # 只對指定類別找「候選框」（門檻較低），寫進 jsonl 給 verify_labels.py 複查，
+                                       # 不動既有標註檔（v1 用這個修弱類別）
 
 注意：自動標註一定會漏、會錯。正式版訓練前要人工檢查（至少 val／test 全部檢查）。
 授權：YOLO11x 預訓練權重來自 Ultralytics（AGPL-3.0）。
@@ -24,6 +27,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import random
 import shutil
 import sys
@@ -54,6 +58,9 @@ DINO_MAX_AREA = 0.35
 DINO_MIN_BOTTOM = 0.5
 # 提示詞裡描述位置的字（例如 "on the ground"）：模型回傳的片語只含這些字時代表框到地面，要丟掉
 CONTEXT_WORDS = {"a", "an", "the", "on", "of", "in", "ground", "floor", "-", "frame"}
+# 候選框模式（--candidates）的 DINO 門檻：故意放低多抓一些，錯的交給 verify_labels.py 的視覺語言模型剔除
+CAND_THR = {"stall": 0.30}
+CAND_THR_DEFAULT = 0.25
 
 
 def head_words(prompt: str) -> set[str]:
@@ -164,6 +171,8 @@ def main() -> int:
     p.add_argument("--seed", type=int, default=0, help="預覽抽樣的亂數種子")
     p.add_argument("--overwrite", action="store_true", help="蓋掉已存在的標註（人工修正過的不要用）")
     p.add_argument("--limit", type=int, default=0, help="只處理前 N 張（測速用）")
+    p.add_argument("--only", default="", help="只處理這些類別（逗號分隔，限 DINO 類別），需搭配 --candidates")
+    p.add_argument("--candidates", default="", help="候選框輸出 jsonl（不寫標註檔；可中斷，再執行會接著做）")
     a = p.parse_args()
 
     from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
@@ -172,6 +181,15 @@ def main() -> int:
     c = yaml.safe_load((HERE / "classes.yaml").read_text(encoding="utf-8"))
     names = {int(k): v for k, v in c["names"].items()}
     dino_classes = [(cid, n) for cid, n in names.items() if n not in COCO_CLASSES]
+    cand_out = Path(a.candidates) if a.candidates else None
+    if a.only:
+        if not cand_out:
+            raise SystemExit("--only 要搭配 --candidates（避免只寫部分類別、蓋掉其他類別的標註）")
+        only = {x.strip() for x in a.only.split(",") if x.strip()}
+        bad = only - {n for _, n in dino_classes}
+        if bad:
+            raise SystemExit(f"--only 只能用 DINO 類別：{bad}")
+        dino_classes = [(cid, n) for cid, n in dino_classes if n in only]
 
     imgs = sorted(Path(a.images).rglob("*.jpg"))
     if not imgs:
@@ -180,6 +198,13 @@ def main() -> int:
     if a.preview:
         random.seed(a.seed)
         imgs = random.sample(imgs, min(a.preview, len(imgs)))
+    elif cand_out:
+        done_set = set()
+        if cand_out.exists():
+            for line in cand_out.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    done_set.add(json.loads(line)["image"])
+        imgs = [i for i in imgs if str(i) not in done_set]
     elif not a.overwrite:
         imgs = [i for i in imgs if not label_path(i).exists()]
     if a.limit:
@@ -190,13 +215,13 @@ def main() -> int:
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"載入 {a.coco} 與 {a.dino}（{dev}）… 待標註 {len(imgs)} 張", flush=True)
-    coco = YOLO(a.coco)
+    coco = None if cand_out else YOLO(a.coco)
     processor = AutoProcessor.from_pretrained(a.dino)
     model = AutoModelForZeroShotObjectDetection.from_pretrained(a.dino).to(dev).eval()
     prompts = []
     for cid, n in dino_classes:
         text = " . ".join(ph.strip().lower() for ph in c["prompts"][n].split(".") if ph.strip()) + " ."
-        thr = CLASS_BOX_THR.get(n, a.box_thr)
+        thr = CAND_THR.get(n, CAND_THR_DEFAULT) if cand_out else CLASS_BOX_THR.get(n, a.box_thr)
         prompts.append((cid, thr, processor.tokenizer([text], return_tensors="pt"), head_words(text)))
         print(f"  {n}（box {thr}）：{text}", flush=True)
     dino_ids = frozenset(cid for cid, _ in dino_classes)
@@ -211,9 +236,10 @@ def main() -> int:
     for pv, mask, bgrs, sizes, paths in dl:
         n = pv.shape[0]
         cand = [[] for _ in range(n)]
-        # 1) COCO 類別：YOLO11x
-        res = coco.predict(bgrs, imgsz=a.coco_imgsz, conf=a.coco_conf, iou=0.6,
-                           classes=list(COCO_MAP), device=0 if dev == "cuda" else "cpu", verbose=False)
+        # 1) COCO 類別：YOLO11x（候選框模式不跑）
+        res = [] if coco is None else coco.predict(bgrs, imgsz=a.coco_imgsz, conf=a.coco_conf, iou=0.6,
+                                                   classes=list(COCO_MAP), device=0 if dev == "cuda" else "cpu",
+                                                   verbose=False)
         for i, r in enumerate(res):
             for (x1, y1, x2, y2), s, k in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()):
                 cand[i].append((COCO_MAP[int(k)], x1, y1, x2, y2, s))
@@ -233,6 +259,11 @@ def main() -> int:
                 counts[x[0]] += 1
             if a.preview:
                 draw(bgrs[i], ip, d, names, preview_dir)
+            elif cand_out:
+                with cand_out.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"image": ip, "h": h, "w": w,
+                                        "boxes": [[c_, round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1), round(s, 3)]
+                                                  for c_, x1, y1, x2, y2, s in d]}) + "\n")
             else:
                 write_yolo(label_path(Path(ip)), d, h, w)
         done += n

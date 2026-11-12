@@ -1,0 +1,185 @@
+{
+  "model": "wuai_yolo11n",
+  "default": 0.25,
+  "thresholds": {
+    "motorcycle": 0.37,
+    "bicycle": 0.39,
+    "car": 0.44,
+    "person": 0.4,
+    "sign": 0.18,
+    "goods": 0.15,
+    "cone": 0.32,
+    "trash_bin": 0.47,
+    "barrier": 0.19,
+    "stall": 0.23
+  },
+  "val": {
+    "motorcycle": {
+      "f1_at_default": 0.732,
+      "f1_at_thr": 0.774
+    },
+    "bicycle": {
+      "f1_at_default": 0.336,
+      "f1_at_thr": 0.35
+    },
+    "car": {
+      "f1_at_default": 0.758,
+      "f1_at_thr": 0.79
+    },
+    "person": {
+      "f1_at_default": 0.774,
+      "f1_at_thr": 0.796
+    },
+    "sign": {
+      "f1_at_default": 0.382,
+      "f1_at_thr": 0.397
+    },
+    "goods": {
+      "f1_at_default": 0.202,
+      "f1_at_thr": 0.217
+    },
+    "cone": {
+      "f1_at_default": 0.655,
+      "f1_at_thr": 0.666
+    },
+    "trash_bin": {
+      "f1_at_default": 0.326,
+      "f1_at_thr": 0.351
+    },
+    "barrier": {
+      "f1_at_default": 0.332,
+      "f1_at_thr": 0.347
+    },
+    "stall": {
+      "f1_at_default": 0.444,
+      "f1_at_thr": 0.445
+    }
+  },
+  "test": {
+    "motorcycle": {
+      "at_default": {
+        "precision": 0.625,
+        "recall": 0.814,
+        "f1": 0.707
+      },
+      "at_thr": {
+        "precision": 0.76,
+        "recall": 0.709,
+        "f1": 0.734
+      }
+    },
+    "bicycle": {
+      "at_default": {
+        "precision": 0.533,
+        "recall": 0.444,
+        "f1": 0.484
+      },
+      "at_thr": {
+        "precision": 0.681,
+        "recall": 0.365,
+        "f1": 0.475
+      }
+    },
+    "car": {
+      "at_default": {
+        "precision": 0.692,
+        "recall": 0.719,
+        "f1": 0.705
+      },
+      "at_thr": {
+        "precision": 0.876,
+        "recall": 0.604,
+        "f1": 0.715
+      }
+    },
+    "person": {
+      "at_default": {
+        "precision": 0.691,
+        "recall": 0.835,
+        "f1": 0.757
+      },
+      "at_thr": {
+        "precision": 0.817,
+        "recall": 0.77,
+        "f1": 0.792
+      }
+    },
+    "sign": {
+      "at_default": {
+        "precision": 0.439,
+        "recall": 0.321,
+        "f1": 0.371
+      },
+      "at_thr": {
+        "precision": 0.381,
+        "recall": 0.368,
+        "f1": 0.375
+      }
+    },
+    "goods": {
+      "at_default": {
+        "precision": 0.433,
+        "recall": 0.065,
+        "f1": 0.113
+      },
+      "at_thr": {
+        "precision": 0.361,
+        "recall": 0.111,
+        "f1": 0.17
+      }
+    },
+    "cone": {
+      "at_default": {
+        "precision": 0.749,
+        "recall": 0.666,
+        "f1": 0.705
+      },
+      "at_thr": {
+        "precision": 0.829,
+        "recall": 0.625,
+        "f1": 0.713
+      }
+    },
+    "trash_bin": {
+      "at_default": {
+        "precision": 0.309,
+        "recall": 0.223,
+        "f1": 0.259
+      },
+      "at_thr": {
+        "precision": 0.48,
+        "recall": 0.147,
+        "f1": 0.226
+      }
+    },
+    "barrier": {
+      "at_default": {
+        "precision": 0.365,
+        "recall": 0.109,
+        "f1": 0.167
+      },
+      "at_thr": {
+        "precision": 0.315,
+        "recall": 0.123,
+        "f1": 0.177
+      }
+    },
+    "stall": {
+      "at_default": {
+        "precision": 0.454,
+        "recall": 0.328,
+        "f1": 0.381
+      },
+      "at_thr": {
+        "precision": 0.439,
+        "recall": 0.343,
+        "f1": 0.385
+      }
+    }
+  },
+  "method": "val 集 F1 最高（曲線移動平均、限 0.15～0.7）；test 只回報",
+  "test_mean_f1": {
+    "at_default": 0.465,
+    "at_thr": 0.476
+  }
+}

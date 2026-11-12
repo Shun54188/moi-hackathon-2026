@@ -39,8 +39,9 @@ prompts:
   person: "person"
   # 11-11 實測：原本的 "signboard . standing sign . a-frame sign" 抓不到騎樓 A 字立牌，改成描述「立在地上」
   sign: "a-frame sign board on the ground . standing signboard on the floor"
-  goods: "cardboard box . pile of goods . clutter"
+  # v1（11-12）：候選框模式多加同義詞提高召回，錯的由 verify_labels.py 剔除
+  goods: "cardboard box . pile of goods . clutter . crate . sack"
   cone: "traffic cone"
-  trash_bin: "trash can . garbage bin"
-  barrier: "construction fence . barrier . railing"
-  stall: "table . chair . shelf . street stall"
+  trash_bin: "trash can . garbage bin . recycling bin"
+  barrier: "construction fence . barrier . railing . barricade"
+  stall: "table . chair . stool . shelf . street stall"

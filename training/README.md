@@ -3,7 +3,7 @@
 目標：讓 App 認得現有模型不認得的東西（招牌、紙箱、三角錐、垃圾桶、施工圍籬、攤販桌椅），
 並對台灣常見的機車、自行車更準。類別見 [classes.yaml](classes.yaml)。
 
-> 素材來源與授權：見 [CREDITS.md](CREDITS.md)。**企畫書最後要標註「Taiwan Wanderer 台灣亂流散步」頻道**（作者同意使用的條件）。
+> 素材來源與授權：見 [CREDITS.md](CREDITS.md)。**企畫書最後要標註「Taiwan Wanderer 台灣亂流散步」與「Taiwan Walker」頻道**（作者同意使用的條件）。
 >
 > 隱私：影片、抽出的畫面、標註、訓練結果都**只放在這台電腦**（`videos/`、`data/`、`runs/` 已列入 .gitignore）。
 > 影片會拍到人臉與車牌，不要上傳到雲端或 GitHub；報告用圖要先模糊化。
@@ -18,9 +18,10 @@
 | 2. 抽出畫面 | Claude | `python extract_frames.py` | ✅ 共 13,390 張 |
 | 2b. 切 train／val／test（依時間） | Claude | `python select_subset.py --keep-every 1 --val 0.15 --test 0.15` | ✅ 9,364／2,014／2,012 張 |
 | 3. 自動預先標註 | Claude | `python autolabel.py`（YOLO11x＋Grounding DINO） | ✅ 11-12，約 14.3 萬個框 |
+| 3b. 弱類別標註機器複查 | Claude | `python verify_labels.py`（Qwen2.5-VL） | ✅ 11-12 v1：雜物、垃圾桶、圍籬、攤販桌椅 |
 | 4. 人工檢查修正標註 | 你和組員 | 標註工具（X-AnyLabeling） | ⬜ **草稿版 v0 跳過**；下一步先檢查 test 集 |
-| 5. 訓練 | Claude | RTX 5090：`python overnight.py` | ✅ 11-12 草稿版 v0：YOLO11n、YOLO11s |
-| 6. 驗證、轉成手機格式 | Claude | `python export.py` | ✅ `export/wuai_yolo11n.onnx`、`wuai_yolo11s.onnx`，結果見 **[TRAINING_REPORT.md](TRAINING_REPORT.md)** |
+| 5. 訓練 | Claude | RTX 5090：`python train.py` | ✅ 11-12 草稿版 v1：YOLO11n、YOLO11s |
+| 6. 驗證、轉成手機格式 | Claude | `python export.py`、`python thresholds.py` | ✅ `export/wuai_yolo11n.onnx`、`wuai_yolo11s.onnx`＋每類門檻，結果見 **[TRAINING_REPORT.md](TRAINING_REPORT.md)** |
 | 7. 放進 App | Claude（另一台） | — | ⬜ |
 
 ---
