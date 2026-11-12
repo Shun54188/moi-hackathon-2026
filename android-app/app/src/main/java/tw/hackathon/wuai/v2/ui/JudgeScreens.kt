@@ -27,6 +27,11 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -130,6 +135,7 @@ fun SourceScreen(vm: V2ViewModel) {
 @Composable
 fun CalibrateScreen(vm: V2ViewModel) {
     var help by remember { mutableStateOf(!vm.hasSavedCalibration && vm.calibPts.isEmpty()) }
+    var collapsed by rememberSaveable { mutableStateOf(false) }
     val content: @Composable () -> Unit = {
         if (vm.kind == SourceKind.LIVE) KeepScreenOnV2()
         Box(Modifier.fillMaxSize().background(V2Colors.Bg)) {
@@ -154,23 +160,33 @@ fun CalibrateScreen(vm: V2ViewModel) {
                         )
                     }
                 }
-                InfoCard(background = V2Colors.Card.copy(alpha = 0.9f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "矩形 寬 ${vm.settings.rectWidthCm.roundToInt()} × 長 ${vm.settings.rectLengthCm.roundToInt()} 公分\n輪椅前緣到矩形近端 ${vm.settings.nearCm.roundToInt()} 公分",
-                            color = V2Colors.Muted2, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f),
-                        )
-                        SecondaryButton("修改尺寸", { vm.go(Screen.PARAMS) }, fill = false, minHeight = 48.dp)
+                if (!collapsed) {
+                    InfoCard(background = V2Colors.Card.copy(alpha = 0.9f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "矩形 寬 ${vm.settings.rectWidthCm.roundToInt()} × 長 ${vm.settings.rectLengthCm.roundToInt()} 公分\n輪椅前緣到矩形近端 ${vm.settings.nearCm.roundToInt()} 公分",
+                                color = V2Colors.Muted2, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f),
+                            )
+                            SecondaryButton("修改尺寸", { vm.go(Screen.PARAMS) }, fill = false, minHeight = 48.dp)
+                        }
                     }
+                    SecondaryButton("怎麼校正？（圖解）", { help = true }, minHeight = 48.dp)
                 }
-                SecondaryButton("怎麼校正？（圖解）", { help = true }, minHeight = 48.dp)
             }
-            if (help) CalibHelp { help = false }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(V2Colors.Bg.copy(alpha = 0.92f)).navigationBarsPadding().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+              if (collapsed) {
+                // 收起時只留最常用的三顆，畫面留給鏡頭
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WeightedButton("展開按鈕", { collapsed = false })
+                    WeightedButton("復原一點", { vm.undoCalibPoint() })
+                    if (vm.calibReady) WeightedButton("完成校正", { vm.finishCalibration() }, primary = true)
+                }
+              } else {
+                SecondaryButton("收起按鈕，看大畫面", { collapsed = true })
                 if (vm.kind == SourceKind.LIVE) {
                     ToggleRow("我已確認矩形橫跨整個人行道，且鏡頭固定在同一平坦路面上", null, vm.liveConfirmed) { vm.toggleLiveConfirm() }
                 }
@@ -186,7 +202,10 @@ fun CalibrateScreen(vm: V2ViewModel) {
                     SecondaryButton("先不校正，直接看偵測", { vm.skipCalibration() }, sub = "會偵測物體與人行道；通行寬度顯示「無法確認」")
                 }
                 BodyText("先停下並固定鏡頭。移動支架、換到不同坡度或寬度的路面，要重新校正。", size = 14, color = V2Colors.Muted)
+              }
             }
+            // 圖解畫在最上層，才不會被下方按鈕蓋住
+            if (help) CalibHelp { help = false }
         }
     }
     if (vm.kind == SourceKind.LIVE) CameraPermissionGate { content() } else content()
@@ -196,6 +215,7 @@ fun CalibrateScreen(vm: V2ViewModel) {
 @Composable
 fun JudgeScreen(vm: V2ViewModel) {
     val live = vm.kind == SourceKind.LIVE
+    var collapsed by rememberSaveable { mutableStateOf(false) }
     val content: @Composable () -> Unit = {
         if (live) KeepScreenOnV2()
         Box(Modifier.fillMaxSize().background(V2Colors.Bg)) {
@@ -208,7 +228,22 @@ fun JudgeScreen(vm: V2ViewModel) {
                     SecondaryButton(vm.segmentName, { vm.back() }, fill = false, minHeight = 48.dp, description = "返回，目前路段 ${vm.segmentName}")
                     Text("  需要 ${vm.params.requiredCm.roundToInt()} 公分", color = V2Colors.Text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
-                JudgeCard(vm.judgeView)
+                if (collapsed) {
+                    // 收起時只留一行結果
+                    val v = vm.judgeView
+                    Text(
+                        v?.title ?: "無法確認", color = V2Colors.Text, fontSize = 20.sp, fontWeight = FontWeight.Black,
+                        modifier = Modifier
+                            .background(
+                                if (v?.status == JudgeStatus.BLOCKED && v.confirming.not()) V2Colors.RedBg else V2Colors.Card.copy(alpha = 0.92f),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                } else {
+                    JudgeCard(vm.judgeView)
+                }
                 vm.detectedText?.let { t ->
                     Text(
                         t, color = V2Colors.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
@@ -218,11 +253,13 @@ fun JudgeScreen(vm: V2ViewModel) {
                             .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
-                Text(
-                    "判斷依據：${vm.judgeView?.origin ?: "—"}・只看前方已校正的一小段",
-                    color = V2Colors.Muted2, fontSize = 13.sp,
-                    modifier = Modifier.background(V2Colors.Bg.copy(alpha = 0.85f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+                if (!collapsed) {
+                    Text(
+                        "判斷依據：${vm.judgeView?.origin ?: "—"}・只看前方已校正的一小段",
+                        color = V2Colors.Muted2, fontSize = 13.sp,
+                        modifier = Modifier.background(V2Colors.Bg.copy(alpha = 0.85f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -232,7 +269,14 @@ fun JudgeScreen(vm: V2ViewModel) {
                 val d = vm.dialog
                 if (d != null) {
                     ConsentCard(vm)
+                } else if (collapsed) {
+                    // 收起時只留兩顆，畫面留給鏡頭
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        WeightedButton("展開按鈕", { collapsed = false })
+                        WeightedButton("我要回報", { vm.openManualReport() })
+                    }
                 } else {
+                    SecondaryButton("收起按鈕，看大畫面", { collapsed = true })
                     vm.reportMsg?.let { BodyText(it, bold = true) }
                     if (live && !vm.calibReady) {
                         PrimaryButton(
@@ -266,9 +310,18 @@ fun JudgeScreen(vm: V2ViewModel) {
 /** 地面校正圖解（第一次進校正畫面自動顯示）。 */
 @Composable
 private fun CalibHelp(onClose: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(V2Colors.Bg.copy(alpha = 0.96f)).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("地面校正怎麼做", color = V2Colors.Text, fontSize = 26.sp, fontWeight = FontWeight.Black)
+    // 手機的返回鍵也能關掉圖解
+    androidx.activity.compose.BackHandler { onClose() }
+    Box(
+        Modifier.fillMaxSize().background(V2Colors.Bg).statusBarsPadding().navigationBarsPadding().padding(16.dp)
+            // 擋住點擊，避免點到後面的鏡頭畫面被當成校正點
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SecondaryButton("返回", onClose, fill = false)
+                Text("地面校正怎麼做", color = V2Colors.Text, fontSize = 24.sp, fontWeight = FontWeight.Black)
+            }
             BodyText("目的：讓手機知道畫面上一格是地上幾公分，才能算出路寬夠不夠輪椅過。只要知道前方有沒有東西，不需要校正。", size = 15)
             Canvas(Modifier.fillMaxWidth().height(230.dp).semantics { contentDescription = "示意圖：輪椅前方地上貼一個長方形，四個角依序是近左、近右、遠右、遠左" }) {
                 val w = size.width
