@@ -247,6 +247,55 @@ fun SectionTitle(text: String) {
     Text(text, color = V2Colors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
 }
 
+/**
+ * 收起／展開按鈕：鏡頭畫面上按鈕太多時，收起來只留最常用的幾顆。
+ */
+@Composable
+fun FoldButton(vm: tw.hackathon.wuai.v2.V2ViewModel, key: String, modifier: Modifier = Modifier) {
+    val folded = vm.isFolded(key)
+    SecondaryButton(
+        if (folded) "展開按鈕 ▲" else "收起按鈕，看大畫面 ▼", { vm.toggleFold(key) }, modifier,
+        minHeight = 52.dp, description = if (folded) "按鈕已收起，點一下展開" else "點一下收起按鈕",
+    )
+}
+
+/** 在一排按鈕裡用的收起／展開（佔一格）。 */
+@Composable
+fun RowScope.FoldCell(vm: tw.hackathon.wuai.v2.V2ViewModel, key: String) {
+    val folded = vm.isFolded(key)
+    WeightedButton(if (folded) "展開按鈕" else "收起按鈕", { vm.toggleFold(key) })
+}
+
+/**
+ * 可收起的區塊：標題列點一下收起／展開（例如設定頁的每一段）。
+ */
+@Composable
+fun ColumnScope.FoldSection(
+    vm: tw.hackathon.wuai.v2.V2ViewModel,
+    key: String,
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val open = !vm.isFolded(key)
+    Surface(
+        onClick = { vm.toggleFold(key) },
+        color = V2Colors.Card,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(2.dp, V2Colors.Line),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics {
+            role = Role.Button
+            contentDescription = title
+            stateDescription = if (open) "已展開，點一下收起" else "已收起，點一下展開"
+        },
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = V2Colors.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(if (open) "收起 ▲" else "展開 ▼", color = V2Colors.Muted2, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (open) content()
+}
+
 /** 判斷結果卡：通行空間不足＝紅底；有候選動線＝白框；無法確認／確認中＝灰框。 */
 @Composable
 fun JudgeCard(view: JudgeView?, modifier: Modifier = Modifier) {
@@ -271,6 +320,11 @@ fun JudgeCard(view: JudgeView?, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** 隱私說明要跟實際行為一致：開了存訓練圖或測試紀錄，就照實說。 */
+fun privacyText(vm: tw.hackathon.wuai.v2.V2ViewModel): String =
+    if (vm.evalMode || vm.autoSaveSamples) "已開啟存圖（訓練圖或測試紀錄）：導引時畫面會存在這支手機，不會上傳。可在設定關閉。"
+    else "影像只在手機內處理，不儲存、不上傳"
 
 @Composable
 fun PrivacyLine(text: String = "影像只在手機內處理，不儲存、不上傳") {

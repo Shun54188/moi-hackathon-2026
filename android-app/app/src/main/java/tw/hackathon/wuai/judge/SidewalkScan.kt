@@ -61,7 +61,7 @@ data class ScanSummary(val sidewalk: Mask?, val possibleObstacles: List<String>,
 
 private val SCAN_OBSTACLE_NAMES = linkedMapOf(
     "person" to "行人", "rider" to "騎乘者", "bicycle" to "自行車", "motorcycle" to "機車",
-    "car" to "汽車", "truck" to "貨車", "bus" to "公車",
+    "car" to "汽車", "truck" to "貨車", "bus" to "公車", "stairs" to "樓梯或台階",
 )
 
 /** 找連到畫面近端、由下往前延伸的連續藍綠色塗裝（疑似人行標線）。 */
@@ -171,6 +171,7 @@ private val STATIC_OBSTACLES = linkedMapOf(
     "car" to ObstacleInfo("車輛", "other"),
     "truck" to ObstacleInfo("貨車", "other"),
     "bus" to ObstacleInfo("公車", "other"),
+    "stairs" to ObstacleInfo("樓梯或台階", "other"),
 )
 
 /**

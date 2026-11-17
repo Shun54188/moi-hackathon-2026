@@ -305,43 +305,83 @@ private fun AdminCard(vm: V2ViewModel, n: Int, e: RoadEvent, now: Long) {
 @Composable
 fun SettingsScreen(vm: V2ViewModel) {
     Page("設定", onBack = { vm.back() }) {
-        SectionTitle("使用者（導引會依此調整）")
-        tw.hackathon.wuai.guide.GuideUser.entries.forEach { u ->
-            SecondaryButton(
-                u.zh, { vm.chooseGuideUser(u) }, selected = vm.guideUser == u, minHeight = 72.dp,
-                sub = if (u == tw.hackathon.wuai.guide.GuideUser.BLIND) "語音報方位與遠近，不需要校正" else "也可在支架固定後做一次地面校正，多報「通行空間不足」",
-            )
-        }
-        SectionTitle("手機離地高度（自動校正用）")
-        BodyText("手機鏡頭離地面多高。量一次填好，開鏡頭就能自動判斷距離與通行寬度，不用貼膠帶。", size = 14, color = V2Colors.Muted)
-        Surface(color = V2Colors.Card, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(2.dp, V2Colors.Line)) {
-            Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${vm.phoneHeightCm.toInt()} 公分", color = V2Colors.Text, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                SecondaryButton("−", { vm.setPhoneHeight(vm.phoneHeightCm - 5) }, fill = false, description = "離地高度減少 5 公分")
-                SecondaryButton("＋", { vm.setPhoneHeight(vm.phoneHeightCm + 5) }, fill = false, description = "離地高度增加 5 公分")
+        FoldSection(vm, "settings_1", "使用者（導引會依此調整）") {
+            tw.hackathon.wuai.guide.GuideUser.entries.forEach { u ->
+                SecondaryButton(
+                    u.zh, { vm.chooseGuideUser(u) }, selected = vm.guideUser == u, minHeight = 72.dp,
+                    sub = if (u == tw.hackathon.wuai.guide.GuideUser.BLIND) "語音報方位與遠近，不需要校正" else "也可在支架固定後做一次地面校正，多報「通行空間不足」",
+                )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WeightedButton("輪椅扶手 80", { vm.setPhoneHeight(80.0) }, selected = vm.phoneHeightCm == 80.0)
-            WeightedButton("嬰兒車 100", { vm.setPhoneHeight(100.0) }, selected = vm.phoneHeightCm == 100.0)
-            WeightedButton("胸前 120", { vm.setPhoneHeight(120.0) }, selected = vm.phoneHeightCm == 120.0)
+        FoldSection(vm, "settings_2", "手機離地高度（自動校正用）") {
+            BodyText("手機鏡頭離地面多高。量一次填好，開鏡頭就能自動判斷距離與通行寬度，不用貼膠帶。", size = 14, color = V2Colors.Muted)
+            Surface(color = V2Colors.Card, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(2.dp, V2Colors.Line)) {
+                Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${vm.phoneHeightCm.toInt()} 公分", color = V2Colors.Text, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                    SecondaryButton("−", { vm.setPhoneHeight(vm.phoneHeightCm - 5) }, fill = false, description = "離地高度減少 5 公分")
+                    SecondaryButton("＋", { vm.setPhoneHeight(vm.phoneHeightCm + 5) }, fill = false, description = "離地高度增加 5 公分")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WeightedButton("輪椅扶手 80", { vm.setPhoneHeight(80.0) }, selected = vm.phoneHeightCm == 80.0)
+                WeightedButton("嬰兒車 100", { vm.setPhoneHeight(100.0) }, selected = vm.phoneHeightCm == 100.0)
+                WeightedButton("胸前 120", { vm.setPhoneHeight(120.0) }, selected = vm.phoneHeightCm == 120.0)
+            }
+            if (vm.hasSavedCalibration) {
+                SecondaryButton("清除已儲存的精準校正（改回自動）", { vm.forgetCalibration() }, danger = true)
+            }
         }
-        if (vm.hasSavedCalibration) {
-            SecondaryButton("清除已儲存的精準校正（改回自動）", { vm.forgetCalibration() }, danger = true)
+        FoldSection(vm, "settings_3", "路面辨識模型（實測比較用）") {
+            BodyText("判斷哪裡是可以走的地面、有沒有樓梯。切換後下一次掃描就生效。", size = 14, color = V2Colors.Muted)
+            tw.hackathon.wuai.segment.SegModel.entries.forEach { m ->
+                SecondaryButton(m.zh, { vm.chooseSegModel(m) }, selected = vm.segModel == m)
+            }
         }
-        SectionTitle("行動方式（系統自動套用通行門檻）")
-        vm.config.profiles.forEach { p ->
-            SecondaryButton(
-                p.name, { vm.profileId = p.id }, selected = vm.profileId == p.id, minHeight = 76.dp,
-                sub = "車寬 ${p.widthCm.toInt()}＋兩側各 ${p.sideMarginCm.toInt()}＝需要 ${(p.widthCm + 2 * p.sideMarginCm).toInt()} 公分",
+        FoldSection(vm, "settings_4", "訓練圖（改進辨識模型用）") {
+            androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshSampleCount() }
+            ToggleRow(
+                "導引時自動存訓練圖", "報了障礙物、轉完彎、認不出名稱時存一張（每 1.5 秒最多一張）。只存在這支手機裡。",
+                vm.autoSaveSamples, { vm.toggleAutoSaveSamples() },
             )
+            BodyText(
+                "目前 ${if (vm.sampleCount < 0) "…" else vm.sampleCount} 張。接上電腦後用 adb pull 拉到 training 資料夾（見 README）。畫面裡有路人、車牌，請勿上傳。",
+                size = 14, color = V2Colors.Muted,
+            )
+            if (vm.sampleCount > 0) {
+                SecondaryButton("刪除手機裡的訓練圖", { vm.deleteAllSamples() }, danger = true)
+            }
         }
-        BodyText("即時鏡頭判斷固定用手動輪椅 90 公分。數值待與身障團體共同訂定。", size = 14, color = V2Colors.Muted)
-        SectionTitle("語音")
-        ToggleRow("語音提示與聆聽", "結果念出來；回報時可用說的回答", vm.voiceOn) { vm.voiceOn = !vm.voiceOn }
-        Row { MicPermissionButton(vm) }
-        SectionTitle("進階")
-        SecondaryButton("校正與進階參數（團隊試跑用）", { vm.go(Screen.PARAMS) })
-        PrivacyLine()
+        FoldSection(vm, "settings_8", "測試紀錄模式（開發用：量漏報、誤報、延遲）") {
+            androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshEvalSummary() }
+            ToggleRow(
+                "導引時錄測試紀錄",
+                "每次導引存一段：每秒 4 張原始鏡頭畫面（不含框和字）＋每次播報、震動、語音開始與結束的時間。音量＋＝看到障礙物、音量－＝報錯了。",
+                vm.evalMode, { vm.toggleEvalMode() },
+            )
+            val (n, mb) = vm.evalSummary
+            BodyText(
+                "目前 ${if (n < 0) "…" else "$n 段・$mb MB"}。每分鐘約 10～20 MB，手機剩不到 500 MB 會自動停止。" +
+                    "接上電腦用 adb pull 拉到 training/data/eval（見 README）。畫面有路人、車牌，不可進 git。",
+                size = 14, color = V2Colors.Muted,
+            )
+            if (n > 0) SecondaryButton("刪除手機裡的測試紀錄", { vm.deleteEvalSessions() }, danger = true)
+        }
+        FoldSection(vm, "settings_5", "行動方式（系統自動套用通行門檻）") {
+            vm.config.profiles.forEach { p ->
+                SecondaryButton(
+                    p.name, { vm.profileId = p.id }, selected = vm.profileId == p.id, minHeight = 76.dp,
+                    sub = "車寬 ${p.widthCm.toInt()}＋兩側各 ${p.sideMarginCm.toInt()}＝需要 ${(p.widthCm + 2 * p.sideMarginCm).toInt()} 公分",
+                )
+            }
+            BodyText("即時鏡頭判斷固定用手動輪椅 90 公分。數值待與身障團體共同訂定。", size = 14, color = V2Colors.Muted)
+        }
+        FoldSection(vm, "settings_6", "語音") {
+            ToggleRow("語音提示與聆聽", "結果念出來；回報時可用說的回答", vm.voiceOn) { vm.voiceOn = !vm.voiceOn }
+            Row { MicPermissionButton(vm) }
+        }
+        FoldSection(vm, "settings_7", "進階") {
+            SecondaryButton("校正與進階參數（團隊試跑用）", { vm.go(Screen.PARAMS) })
+        }
+        PrivacyLine(privacyText(vm))
     }
 }

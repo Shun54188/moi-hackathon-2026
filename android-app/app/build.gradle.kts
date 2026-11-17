@@ -112,6 +112,27 @@ val downloadSegModel = tasks.register("downloadSegModel") {
     }
 }
 
+// SegFormer-B0 ADE20K（150 類，int8，約 4.4 MB）：v2 預設路面模型。
+// 有「地板」（騎樓）、「步道」、「樓梯／台階」類別，比 Cityscapes（歐洲街景）更適合台灣騎樓與人行道
+val adeSegUrl =
+    "https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/resolve/d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model_quantized.onnx"
+val adeSegFile = file("src/main/assets/segformer_b0_ade_q8.onnx")
+
+val downloadAdeSeg = tasks.register("downloadAdeSeg") {
+    description = "下載 SegFormer ADE20K 路面分割模型到 assets（已存在就略過）"
+    outputs.file(adeSegFile)
+    onlyIf { !adeSegFile.exists() }
+    doLast {
+        adeSegFile.parentFile.mkdirs()
+        val tmp = File(adeSegFile.parentFile, adeSegFile.name + ".part")
+        URI(adeSegUrl).toURL().openStream().use { input ->
+            tmp.outputStream().use { output -> input.copyTo(output) }
+        }
+        tmp.renameTo(adeSegFile)
+        println("已下載模型：${adeSegFile.absolutePath}（${adeSegFile.length() / 1024} KB）")
+    }
+}
+
 // EfficientDet-Lite2（COCO 80 類，int8，約 7.5 MB）：v2 導引用，比 Lite0 準、遠處物體較抓得到
 val lite2Url =
     "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/int8/latest/efficientdet_lite2.tflite"
@@ -141,4 +162,4 @@ val copyYoloModel = tasks.register<Copy>("copyYoloModel") {
     into(file("src/main/assets"))
 }
 
-tasks.named("preBuild") { dependsOn(downloadModel, downloadSegModel, downloadLite2, copyYoloModel) }
+tasks.named("preBuild") { dependsOn(downloadModel, downloadSegModel, downloadAdeSeg, downloadLite2, copyYoloModel) }

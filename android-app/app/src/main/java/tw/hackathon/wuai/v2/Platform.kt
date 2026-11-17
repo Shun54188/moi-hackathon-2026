@@ -1,5 +1,6 @@
 package tw.hackathon.wuai.v2
 
+import tw.hackathon.wuai.guide.SpeechPlan
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -171,6 +172,29 @@ class Voice(private val context: Context) : TextToSpeech.OnInitListener {
     private val tts = TextToSpeech(context.applicationContext, this)
     @Volatile private var ready = false
     private val pending = HashMap<String, CompletableDeferred<Unit>>()
+    // 排隊規則見 SpeechPlan：普通提醒不打斷正在唸的話；「前方很近」可以打斷普通提醒
+    private val plan = SpeechPlan()
+    private var currentId: String? = null
+
+    /** 排隊的導引提醒輪到時，那件事還在不在（由 ViewModel 提供）。 */
+    @Volatile var stillRelevant: (key: String) -> Boolean = { true }
+
+    /** 測試紀錄用：語音真的開始／唸完／被打斷時通知（在語音執行緒呼叫）。 */
+    @Volatile var onSpeech: ((event: SpeechEvent, item: SpeechPlan.Item) -> Unit)? = null
+    enum class SpeechEvent { START, DONE, STOP }
+    private val spoken = HashMap<String, SpeechPlan.Item>()
+
+    private fun notify(id: String?, e: SpeechEvent) {
+        val item = synchronized(spoken) { if (e == SpeechEvent.START) spoken[id] else spoken.remove(id) } ?: return
+        onSpeech?.invoke(e, item)
+    }
+
+    private fun remember(id: String, item: SpeechPlan.Item) {
+        synchronized(spoken) {
+            if (spoken.size > 50) spoken.clear()
+            spoken[id] = item
+        }
+    }
 
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) return
@@ -179,31 +203,79 @@ class Voice(private val context: Context) : TextToSpeech.OnInitListener {
             r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
         }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { finish(id) }
+            override fun onStart(id: String?) { notify(id, SpeechEvent.START) }
+            override fun onDone(id: String?) { notify(id, SpeechEvent.DONE); finish(id) }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { finish(id) }
+            override fun onError(id: String?) { notify(id, SpeechEvent.STOP); finish(id) }
+            override fun onStop(id: String?, interrupted: Boolean) { notify(id, SpeechEvent.STOP); finish(id) }
         })
         ready = ok
     }
 
     private fun finish(id: String?) {
         synchronized(pending) { pending.remove(id) }?.complete(Unit)
+        val next = synchronized(plan) {
+            if (id == null || id != currentId) return
+            currentId = null
+            plan.finished(System.currentTimeMillis()) { it.key.isEmpty() || stillRelevant(it.key) }
+        }
+        next?.let { speakNow(it) }
+    }
+
+    private fun clean(text: String) = text.replace("（", "，").replace("）", "")
+
+    /** 唸 [item]（會打斷目前正在唸的）。回傳這次的編號。 */
+    private fun speakNow(item: SpeechPlan.Item): String {
+        val id = "v2-${System.nanoTime()}"
+        synchronized(plan) { currentId = id }
+        remember(id, item)
+        tts.speak(clean(item.text), TextToSpeech.QUEUE_FLUSH, null, id)
+        return id
+    }
+
+    /**
+     * 導引提醒：不會把正在唸的話切斷（除非 [urgent]＝前方很近）。
+     * 正在唸時排在後面，只留最新一句；輪到時那件事已經不在就不唸。
+     */
+    fun announce(text: String, urgent: Boolean, key: String) {
+        if (!ready) return
+        val item = SpeechPlan.Item(text, urgent, key, System.currentTimeMillis())
+        val now = synchronized(plan) { plan.submit(item) } ?: return
+        speakNow(now)
+    }
+
+    /** 轉彎了：正在唸或排隊的導引提醒都是舊畫面的，停掉。問答、重唸等不受影響。 */
+    fun dropGuide() {
+        val stop = synchronized(plan) {
+            plan.dropQueued()
+            val cur = plan.speaking
+            val guide = cur != null && cur.key.isNotEmpty()
+            if (guide) { plan.clear(); currentId = null }
+            guide
+        }
+        if (stop) tts.stop()
     }
 
     val canSpeak: Boolean get() = ready
 
-    /** 念完才回傳（最多等 15 秒）。 */
+    /** 使用者主動要聽的話（重唸、問答、操作回饋）：立刻唸，念完才回傳（最多等 15 秒）。 */
     suspend fun say(text: String) {
         if (!ready) return
         val id = "v2-${System.nanoTime()}"
         val done = CompletableDeferred<Unit>()
         synchronized(pending) { pending[id] = done }
-        tts.speak(text.replace("（", "，").replace("）", ""), TextToSpeech.QUEUE_FLUSH, null, id)
+        val item = SpeechPlan.Item(text, urgent = false)
+        synchronized(plan) {
+            plan.force(item)
+            currentId = id
+        }
+        remember(id, item)
+        tts.speak(clean(text), TextToSpeech.QUEUE_FLUSH, null, id)
         withTimeoutOrNull(15_000) { done.await() }
     }
 
     fun stop() {
+        synchronized(plan) { plan.clear(); currentId = null }
         tts.stop()
     }
 

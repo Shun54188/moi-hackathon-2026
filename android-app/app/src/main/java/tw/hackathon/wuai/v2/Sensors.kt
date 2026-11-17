@@ -35,11 +35,19 @@ object CameraIntrinsics {
 /**
  * 重力感測器 → 手機往下傾斜幾度、左右歪幾度。沒有重力感測器的手機改用加速度計＋低通濾波。
  * App 鎖定直向，所以感測器座標就是手機直拿時的座標。
+ * 走路時手機會上下晃，傾斜角做較強的平滑（約 0.5 秒），距離才不會一直跳。
+ *
+ * 另外讀陀螺儀，換算成「繞重力方向的轉速」（rad/s）給 [onYaw]，用來判斷轉彎。
  */
-class GravitySensor(context: Context, private val onPose: (AutoCalibration.Pose) -> Unit) : SensorEventListener {
+class GravitySensor(
+    context: Context,
+    private val onYaw: ((rateRadS: Double, tMs: Long) -> Unit)? = null,
+    private val onPose: (AutoCalibration.Pose) -> Unit,
+) : SensorEventListener {
     private val sm = context.getSystemService(SensorManager::class.java)
     private val gravity = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)
     private val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val g = DoubleArray(3)
     private var started = false
     private var primed = false
@@ -48,6 +56,7 @@ class GravitySensor(context: Context, private val onPose: (AutoCalibration.Pose)
         if (started || sm == null) return
         val s = gravity ?: accel ?: return
         started = sm.registerListener(this, s, SensorManager.SENSOR_DELAY_UI)
+        if (onYaw != null && gyro != null) sm.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME)
         primed = false
     }
 
@@ -58,8 +67,16 @@ class GravitySensor(context: Context, private val onPose: (AutoCalibration.Pose)
     }
 
     override fun onSensorChanged(e: SensorEvent) {
-        // 加速度計含手部晃動，用低通濾波只留重力；重力感測器本身已經平滑，濾波係數放寬
-        val a = if (e.sensor.type == Sensor.TYPE_GRAVITY) 0.5 else 0.1
+        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) {
+            if (!primed) return
+            val n = kotlin.math.sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2])
+            if (n < 1e-3) return
+            val yaw = (e.values[0] * g[0] + e.values[1] * g[1] + e.values[2] * g[2]) / n
+            onYaw?.invoke(yaw, e.timestamp / 1_000_000)
+            return
+        }
+        // 加速度計含手部晃動，濾波較強；重力感測器本身已經平滑，濾波稍放寬（UI 頻率約每 60 毫秒一筆）
+        val a = if (e.sensor.type == Sensor.TYPE_GRAVITY) 0.15 else 0.08
         for (i in 0..2) g[i] = if (!primed) e.values[i].toDouble() else g[i] + a * (e.values[i] - g[i])
         primed = true
         AutoCalibration.poseFromGravity(g[0], g[1], g[2])?.let(onPose)

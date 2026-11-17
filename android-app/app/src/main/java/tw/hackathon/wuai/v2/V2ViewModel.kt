@@ -1,5 +1,7 @@
 package tw.hackathon.wuai.v2
 
+import tw.hackathon.wuai.guide.TurnDetector
+import tw.hackathon.wuai.guide.ObjectTracker
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
@@ -35,6 +37,8 @@ import tw.hackathon.wuai.guide.GuideSpeaker
 import tw.hackathon.wuai.guide.GuideUser
 import tw.hackathon.wuai.guide.UnknownObstacle
 import tw.hackathon.wuai.guide.Vibe
+import tw.hackathon.wuai.eval.EvalLog
+import tw.hackathon.wuai.eval.StaticGrid
 import tw.hackathon.wuai.detect.ObstacleDetector
 import tw.hackathon.wuai.judge.Analysis
 import tw.hackathon.wuai.judge.AutoCalibration
@@ -76,6 +80,7 @@ import tw.hackathon.wuai.road.NewReport
 import tw.hackathon.wuai.road.RoadEvent
 import tw.hackathon.wuai.road.RouteLogic
 import tw.hackathon.wuai.road.timeAgo
+import tw.hackathon.wuai.segment.SegModel
 import tw.hackathon.wuai.segment.SidewalkSegmenter
 import java.security.SecureRandom
 import java.util.concurrent.Executors
@@ -90,7 +95,8 @@ enum class Screen {
 enum class AnnotMode { VIEW, ANNOTATE }
 
 /** 物件框（影像像素）＋中文名稱。moving＝行人、狗、貓這類會移動的物體。 */
-data class DetBox(val poly: Poly, val label: String, val moving: Boolean)
+/** 一個偵測框。[en]、[score] 是模型原始名稱與信心，存訓練圖時一起記下。 */
+data class DetBox(val poly: Poly, val label: String, val moving: Boolean, val en: String = "", val score: Float = 0f)
 
 /** 一次 AI 掃描（給畫面畫色塊、給判斷用）。 */
 class ScanState(
@@ -293,6 +299,11 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     /** CameraX 分析執行緒呼叫。 */
     fun onLiveFrame(bmp: Bitmap) {
         latestLive = bmp
+        val frameMs = System.currentTimeMillis() // 畫面擷取時間（測試紀錄算延遲用）
+        if (eval.recording && guideOn) {
+            eval.frames.incrementAndGet()
+            if (!guidePaused) eval.offerFrame(bmp, frameMs)
+        }
         val size = ImageSize(bmp.width, bmp.height)
         viewModelScope.launch {
             if (liveSize != size) liveSize = size
@@ -305,6 +316,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         // 人行道掃描：一開鏡頭就開始（未校正時掃畫面下半部）；通行寬度判斷要等校正完成
         if (!scanBusy && now >= nextScanAt) {
             scanBusy = true
+            if (eval.recording) eval.scans.incrementAndGet()
             viewModelScope.launch { scanFrame(bmp, null) }
         }
         // 物件偵測：比人行道掃描快很多，每 0.25 秒一次
@@ -314,7 +326,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val boxes = withContext(detDispatcher) { detect(bmp) }
                     if (kind == SourceKind.LIVE && boxesOn) detections = boxes
-                    if (kind == SourceKind.LIVE) guideUpdate(boxes, bmp.width, bmp.height)
+                    if (kind == SourceKind.LIVE) guideUpdate(boxes, bmp, frameMs)
                 } catch (t: Throwable) {
                     Log.w(TAG, "物件偵測失敗", t)
                 } finally {
@@ -626,6 +638,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
                 listOf(Pt(l, t), Pt(r, t), Pt(r, bt), Pt(l, bt)),
                 if (sure) info.nameZh else "障礙物",
                 sure && info.role == ObjectRole.MOVING,
+                o.labelEn, o.score,
             )
         }
     }
@@ -652,7 +665,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         if (scan == null) scanStatus = if (segmenter == null) "正在載入模型並掃描人行道…" else "正在掃描人行道…"
         try {
             val (state, boxes) = withContext(segDispatcher) {
-                val seg = segmenter ?: SidewalkSegmenter(getApplication()).also { segmenter = it }
+                val seg = segmenter?.takeIf { it.model == segModel } ?: SidewalkSegmenter(getApplication(), segModel).also { segmenter = it }
                 val r = seg.segment(bmp, region)
                 val summary = summarizeScan(r.labels, r.pixels, nearOnly = k == SourceKind.VIDEO || k == SourceKind.LIVE)
                 val st = ScanState(
@@ -666,7 +679,8 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
                 val boxes = if (boxesOn && k != SourceKind.LIVE) withContext(detDispatcher) { detect(bmp) } else null
                 st to boxes
             }
-            if (kind != k || calib !== c) return // 期間換了來源或校正
+            // 期間換了來源或校正就丟掉；自動校正只是隨手機姿態微調，照用（否則走路時結果常被丟掉）
+            if (kind != k || (calib !== c && !(autoActive && c != null && calib != null))) return
             scan = state
             if (k == SourceKind.LIVE) updateUnknownBand(state, bmp.width, bmp.height)
             if (boxes != null) detections = boxes
@@ -676,7 +690,8 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
             scanStatus = "人行道掃描失敗，請按「重新掃描」。（${t.message}）"
         } finally {
             scanBusy = false
-            nextScanAt = System.currentTimeMillis() + 1500
+            // 導引時掃快一點（太近、認不出的東西靠這個）
+            nextScanAt = System.currentTimeMillis() + if (guideOn) 900 else 1500
         }
     }
 
@@ -1051,11 +1066,48 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private val guideSpeaker = GuideSpeaker()
     @Volatile private var unknownBand: Band? = null
+    @Volatile private var stairsBand: Band? = null
     private var detectCount = 0L
     /** 目前使用的物件偵測模型（顯示在導引畫面，方便測試時確認）。 */
     var detectorName by mutableStateOf("載入中")
         private set
     @Volatile private var lastGuideObjects: List<GuideObject> = emptyList()
+    private val tracker = ObjectTracker()
+    private val turnDetector = TurnDetector()
+    /** 剛轉完彎：這個時間之前，新出現的東西看到 1 次就報。 */
+    private var guideFastUntil = 0L
+    /** 最近一次在腳前看到地面的時間（判斷「整片被擋住」用）。 */
+    private var groundSeenAt = 0L
+
+    /** 轉彎（陀螺儀，主執行緒）。 */
+    private fun onYaw(rate: Double, tMs: Long) {
+        val e = turnDetector.update(rate, tMs) ?: return
+        if (!guideOn || guidePaused) return
+        val now = System.currentTimeMillis()
+        if (eval.recording) eval.record { turn(now, e == TurnDetector.Event.STARTED) }
+        when (e) {
+            TurnDetector.Event.STARTED -> {
+                // 舊畫面的提醒作廢，不要轉過去了還在唸剛才的東西
+                guideSpeaker.sceneChanged(now, 0)
+                tracker.reset()
+                unknownBand = null
+                stairsBand = null
+                voice.dropGuide()
+                guideText = "轉彎中…"
+            }
+            TurnDetector.Event.ENDED -> {
+                guideSpeaker.sceneChanged(now, FAST_AFTER_TURN_MS)
+                tracker.reset()
+                guideFastUntil = now + FAST_AFTER_TURN_MS
+                unknownBand = null
+                stairsBand = null
+                nextScanAt = 0 // 馬上重新掃地面
+                nextDetAt = 0
+                guideText = "導引中，未偵測到已知障礙物"
+                pendingTurnSample = true
+            }
+        }
+    }
 
     fun startGuide() {
         resetSource(SourceKind.LIVE)
@@ -1063,9 +1115,15 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         guideUser.profileId?.let { id -> if (config.profiles.any { it.id == id }) profileId = id }
         if (!boxesOn) boxesOn = true
         guideSpeaker.reset()
+        tracker.reset()
         unknownBand = null
+        stairsBand = null
+        guideFastUntil = 0L
+        groundSeenAt = 0L
         guidePaused = false
         guideOn = true
+        voice.stillRelevant = { key -> guideSpeaker.stable?.key == key }
+        refreshSampleCount()
         guideText = "導引中，未偵測到已知障礙物"
         pendingSaved = if (guideUser != GuideUser.BLIND) loadSavedCalibration() else null
         startAutoCalibration()
@@ -1073,12 +1131,14 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         judgeView = viewOf(Assessment(JudgeStatus.UNKNOWN, Reason.LIVE_CALIBRATION_REQUIRED), "鏡頭掃描＋地面校正")
         go(Screen.GUIDE)
         say("開始導引。點畫面任何地方重唸，長按暫停。")
+        if (evalMode) startEval()
     }
 
     private fun stopGuide() {
         if (!guideOn) return
         guideOn = false
         voice.stop()
+        stopEval()
     }
 
     fun guideRepeat() {
@@ -1088,6 +1148,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleGuidePause() {
         guidePaused = !guidePaused
+        if (eval.recording) eval.record { pause(System.currentTimeMillis(), guidePaused) }
         guideSpeaker.reset()
         guideText = if (guidePaused) "已暫停導引" else "導引中，未偵測到已知障礙物"
         say(if (guidePaused) "已暫停導引" else "繼續導引", force = true)
@@ -1098,15 +1159,21 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { voice.say(text) }
     }
 
-    private fun guideUpdate(boxes: List<DetBox>, w: Int, h: Int) {
+    private fun guideUpdate(boxes: List<DetBox>, bmp: Bitmap, frameMs: Long) {
         if (!guideOn || guidePaused) return
-        val objs = boxes.map { b ->
+        val w = bmp.width
+        val h = bmp.height
+        val now = System.currentTimeMillis()
+        if (eval.recording) eval.detects.incrementAndGet()
+        val raw = boxes.map { b ->
             GuideObject(
                 b.label, b.moving,
                 b.poly.minOf { it.x } / w, b.poly.minOf { it.y } / h,
                 b.poly.maxOf { it.x } / w, b.poly.maxOf { it.y } / h,
             )
         }
+        // 追蹤：同一個東西連續看到才報、漏一兩幀不會消失、位置平滑（剛轉完彎時看到 1 次就報）
+        val objs = tracker.update(raw, if (now < guideFastUntil) 1 else 2)
         lastGuideObjects = objs
         val c = calib
         val footprint: ((GuideObject) -> GuideAssessor.Footprint?)? = c?.let { cal ->
@@ -1119,18 +1186,279 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val halfPath = if (guideUser == GuideUser.BLIND) 40.0 else params.requiredCm / 2
-        val top = GuideAssessor.cues(objs, unknownBand, footprint, halfPath).firstOrNull()
-        val u = guideSpeaker.offer(top, System.currentTimeMillis())
-        guideText = guideSpeaker.stable?.message ?: "導引中，未偵測到已知障礙物"
+        val top = GuideAssessor.cues(objs, unknownBand, footprint, halfPath, stairsBand).firstOrNull()
+        val u = guideSpeaker.offer(top, now)
+        if (!turnDetector.turning) guideText = guideSpeaker.stable?.message ?: "導引中，未偵測到已知障礙物"
+        if (eval.recording) eval.record {
+            detect(now, frameMs, boxes.map { b ->
+                EvalLog.Box(
+                    b.en, b.label, b.score,
+                    b.poly.minOf { it.x } / w, b.poly.minOf { it.y } / h, b.poly.maxOf { it.x } / w, b.poly.maxOf { it.y } / h,
+                )
+            }, top?.key)
+        }
         if (u != null) {
             vibrate(u.vibe)
-            if (voiceOn && dialog == null) viewModelScope.launch { voice.say(u.text) }
+            val speak = voiceOn && dialog == null
+            if (speak) voice.announce(u.text, u.urgent, u.key)
+            if (eval.recording) {
+                val cue = guideSpeaker.stable
+                eval.record {
+                    cue(now, frameMs, u.text, cue?.direction?.name.orEmpty(), cue?.band?.name.orEmpty(), u.urgent, u.key, u.vibe.name)
+                    announce(now, u.text, u.urgent, u.key, speak)
+                }
+                eval.offerFrame(bmp, frameMs, force = true) // 播報依據的那張一定存
+            }
         }
+        // 訓練圖：報了新東西、轉完彎、或認不出名稱（障礙物）的畫面，都是模型最需要學的
+        val reason = when {
+            pendingTurnSample -> "turn"
+            u != null && u.urgent -> "near"
+            u != null -> "cue"
+            boxes.any { it.label == "障礙物" } -> "unsure"
+            stairsBand != null -> "stairs"
+            unknownBand != null -> "blocked"
+            else -> null
+        }
+        if (reason != null && saveSample(bmp, boxes, reason)) pendingTurnSample = false
     }
 
     private fun updateUnknownBand(s: ScanState, w: Int, h: Int) {
         val ground = UnknownObstacle.groundOf(s.input.labels)
-        unknownBand = ground?.let { UnknownObstacle.detect(it, s.region, w, h, lastGuideObjects) }
+        var band = ground?.let { UnknownObstacle.detect(it, s.region, w, h, lastGuideObjects) }
+        // 太近的東西辨識模型常認不出來：剛才腳前還看得到地面，現在整片都不是地面 → 東西已經貼到眼前
+        val near = ground?.let { UnknownObstacle.nearGroundFraction(it, s.region, w, h) }
+        val now = System.currentTimeMillis()
+        val aimedDown = (pose?.pitchDeg ?: 0.0) >= 15
+        if (near != null && near >= 0.6) groundSeenAt = now
+        if (band == null && near != null && near < 0.2 && aimedDown && now - groundSeenAt < 6_000 &&
+            lastGuideObjects.none { it.bottom >= 0.85 && it.left <= 0.6 && it.right >= 0.4 }
+        ) band = Band.NEAR
+        unknownBand = band
+        stairsBand = UnknownObstacle.stairs(s.input.labels, s.region, w, h)
+        if (eval.recording) eval.record { ground(now, band?.name, stairsBand?.name) }
+    }
+
+    // ── 收起／展開（每個畫面、每個區塊各自記住）────────────
+    private val folds = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+
+    fun isFolded(key: String): Boolean = folds.getOrPut(key) { prefs.getBoolean("fold_$key", false) }
+
+    fun setFolded(key: String, v: Boolean) {
+        folds[key] = v
+        prefs.edit().putBoolean("fold_$key", v).apply()
+    }
+
+    fun toggleFold(key: String) = setFolded(key, !isFolded(key))
+
+    // ── 路面模型（設定可切換，實測比較用）──────────────────
+    var segModel by mutableStateOf(
+        runCatching { SegModel.valueOf(prefs.getString("segModel", SegModel.ADE.name)!!) }.getOrDefault(SegModel.ADE),
+    )
+        private set
+
+    fun chooseSegModel(m: SegModel) {
+        if (m == segModel) return
+        segModel = m
+        prefs.edit().putString("segModel", m.name).apply()
+        val old = segmenter
+        segmenter = null
+        viewModelScope.launch(segDispatcher) { old?.close() }
+        rescan() // 馬上用新模型掃一次
+    }
+
+    /** 判斷、導引畫面上的一鍵切換：新模型 ⇄ 舊模型，切完唸出來。 */
+    fun toggleSegModel() {
+        val next = SegModel.entries[(segModel.ordinal + 1) % SegModel.entries.size]
+        chooseSegModel(next)
+        say("路面辨識改用${next.short}", force = true)
+    }
+
+    // ── 測試紀錄模式（開發用：量漏報、誤報、延遲）────────────
+    // App 只記錄原始畫面與事件；正確答案來自定點編號、音量鍵標記、事後人工／LLM 看畫面。
+    private val eval = EvalRecorder(app)
+    private var evalJob: Job? = null
+    var evalMode by mutableStateOf(prefs.getBoolean("evalMode", false))
+        private set
+    var evalSession by mutableStateOf<String?>(null)
+        private set
+    var evalSeconds by mutableIntStateOf(0)
+        private set
+    var evalFrames by mutableIntStateOf(0)
+        private set
+    var evalPoint by mutableIntStateOf(0)
+        private set
+    var evalObstacle by mutableStateOf(StaticGrid.obstacles.first())
+        private set
+    var evalMarks by mutableIntStateOf(0)
+        private set
+    /** 已錄的段數、總 MB（-1＝還沒算）。 */
+    var evalSummary by mutableStateOf(-1 to 0L)
+        private set
+
+    fun toggleEvalMode() {
+        evalMode = !evalMode
+        prefs.edit().putBoolean("evalMode", evalMode).apply()
+        if (!evalMode) stopEval() else if (guideOn) startEval()
+    }
+
+    private fun startEval() {
+        val ctx = getApplication<Application>()
+        val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+        val meta = linkedMapOf(
+            "app" to version,
+            "device" to "${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}",
+            "detector" to detectorName,
+            "seg_model" to segModel.name,
+            "user" to guideUser.name,
+            "phone_height_cm" to phoneHeightCm.toInt().toString(),
+            "voice" to if (voiceOn) "on" else "off",
+            "frame_size" to (liveSize?.let { "${it.width}x${it.height}" } ?: "?"),
+        )
+        val name = eval.start(meta)
+        if (name == null) { notice = "手機空間不到 500 MB，測試紀錄沒有開始"; return }
+        evalSession = name
+        evalSeconds = 0
+        evalFrames = 0
+        evalMarks = 0
+        eval.record { setPoint(System.currentTimeMillis(), evalPoint, if (evalPoint > 0) evalObstacle else "") }
+        voice.onSpeech = { e, item ->
+            val t = System.currentTimeMillis()
+            val ev = when (e) {
+                Voice.SpeechEvent.START -> EvalLog.Event.SPEAK_START
+                Voice.SpeechEvent.DONE -> EvalLog.Event.SPEAK_DONE
+                Voice.SpeechEvent.STOP -> EvalLog.Event.SPEAK_STOP
+            }
+            eval.record { speech(t, ev, item.text, item.key) }
+        }
+        evalJob?.cancel()
+        evalJob = viewModelScope.launch {
+            var metaDone = false
+            while (isActive) {
+                delay(1_000)
+                val size = liveSize
+                if (!metaDone && detectorName != "載入中" && size != null) {
+                    eval.updateMeta(mapOf("detector" to detectorName, "frame_size" to "${size.width}x${size.height}"))
+                    metaDone = true
+                }
+                val alive = withContext(Dispatchers.IO) { eval.heartbeat(detectMsAvg) }
+                if (!alive) {
+                    if (evalSession != null) notice = "手機空間不足，測試紀錄已停止"
+                    evalSession = null
+                    voice.onSpeech = null
+                    break
+                }
+                evalSeconds = ((System.currentTimeMillis() - eval.startedAt) / 1000).toInt()
+                evalFrames = eval.savedTotal.get()
+            }
+        }
+    }
+
+    private fun stopEval() {
+        evalJob?.cancel()
+        evalJob = null
+        voice.onSpeech = null
+        if (!eval.recording) return
+        eval.stop()
+        evalSession?.let { notice = "測試紀錄已存：$it（${evalFrames} 張畫面）" }
+        evalSession = null
+        refreshEvalSummary()
+    }
+
+    /** 音量鍵要不要拿來標記（只在導引中、測試紀錄錄製中）。 */
+    val evalKeysActive: Boolean get() = guideOn && eval.recording
+
+    /** 音量＋＝「我看到障礙物了」；音量－＝「剛才報錯了」。短震一下表示收到。 */
+    fun evalMark(seen: Boolean) {
+        if (!eval.recording) return
+        eval.record { mark(System.currentTimeMillis(), seen) }
+        evalMarks++
+        tick()
+    }
+
+    /** 定點測試：換到上一點／下一點（0＝走路測試）。換點會唸出來，方便手不離障礙物。 */
+    fun evalStep(delta: Int) {
+        evalPoint = (evalPoint + delta).coerceIn(0, StaticGrid.size)
+        logPoint()
+        say(StaticGrid.label(evalPoint), force = true)
+    }
+
+    fun evalNextObstacle() {
+        val list = StaticGrid.obstacles
+        evalObstacle = list[(list.indexOf(evalObstacle) + 1) % list.size]
+        logPoint()
+        say(evalObstacle, force = true)
+    }
+
+    private fun logPoint() {
+        eval.record { setPoint(System.currentTimeMillis(), evalPoint, if (evalPoint > 0) evalObstacle else "") }
+    }
+
+    fun refreshEvalSummary() {
+        viewModelScope.launch { evalSummary = withContext(Dispatchers.IO) { eval.summary() } }
+    }
+
+    fun deleteEvalSessions() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { eval.deleteAll() }
+            refreshEvalSummary()
+            notice = "已刪除手機裡的測試紀錄"
+        }
+    }
+
+    private fun tick() {
+        val ctx = getApplication<Application>()
+        val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION") ctx.getSystemService(Vibrator::class.java)
+        }
+        if (vib?.hasVibrator() == true) vib.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+
+    // ── 訓練圖（存在手機裡，之後用傳輸線拉到電腦）──────────
+    private val samples = SampleSaver(app)
+    private var pendingTurnSample = false
+    var autoSaveSamples by mutableStateOf(prefs.getBoolean("saveSamples", true))
+        private set
+    var sampleCount by mutableIntStateOf(-1)
+        private set
+
+    fun toggleAutoSaveSamples() {
+        autoSaveSamples = !autoSaveSamples
+        prefs.edit().putBoolean("saveSamples", autoSaveSamples).apply()
+    }
+
+    fun refreshSampleCount() {
+        viewModelScope.launch { sampleCount = withContext(Dispatchers.IO) { samples.count() } }
+    }
+
+    /** 使用者按「存這張」。 */
+    fun saveSampleNow() {
+        val bmp = latestLive
+        if (kind != SourceKind.LIVE || bmp == null) { notice = "要開著鏡頭才能存"; return }
+        if (saveSample(bmp, detections ?: emptyList(), "manual", force = true)) {
+            if (voiceOn) say("已存", force = true)
+        }
+    }
+
+    fun deleteAllSamples() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { samples.deleteAll() }
+            sampleCount = 0
+            notice = "已刪除手機裡的訓練圖"
+        }
+    }
+
+    private fun saveSample(bmp: Bitmap, boxes: List<DetBox>, reason: String, force: Boolean = false): Boolean {
+        if (!force && !autoSaveSamples) return false
+        if (!samples.claim(System.currentTimeMillis(), force)) return false
+        viewModelScope.launch {
+            val n = withContext(Dispatchers.IO) { samples.save(bmp, boxes, reason) }
+            if (n >= 0) sampleCount = n
+        }
+        return true
     }
 
     // 地面校正存在手機裡：輪椅支架固定後做一次，下次開導引自動套用
@@ -1226,7 +1554,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     private var autoPose: AutoCalibration.Pose? = null
     private var lastAutoAt = 0L
     private val focalPerLong: Double? by lazy { CameraIntrinsics.focalPerLongSide(getApplication()) }
-    private val gravitySensor = GravitySensor(app) { p -> pose = p }
+    private val gravitySensor = GravitySensor(app, onYaw = { r, t -> onYaw(r, t) }) { p -> pose = p }
 
     private fun startAutoCalibration() {
         autoCalibOn = true
@@ -1303,6 +1631,7 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        eval.shutdown()
         gravitySensor.stop()
         watchJob?.cancel()
         playJob?.cancel()
@@ -1318,5 +1647,6 @@ class V2ViewModel(app: Application) : AndroidViewModel(app) {
         const val TAG = "V2ViewModel"
         const val LITE2 = "efficientdet_lite2.tflite"
         const val SURE_SCORE = 0.5f
+        const val FAST_AFTER_TURN_MS = 2_000L
     }
 }

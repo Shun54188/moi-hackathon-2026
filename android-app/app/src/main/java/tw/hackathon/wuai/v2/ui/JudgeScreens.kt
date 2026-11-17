@@ -80,14 +80,14 @@ fun HubScreen(vm: V2ViewModel) {
             sub = "${vm.guideUser.zh}・用語音與震動提醒前方障礙",
         )
         SecondaryButton("通行寬度判斷（輪椅，需校正）", { vm.go(Screen.SOURCE) }, minHeight = 88.dp, sub = "使用者 A・照片、影片、示範畫面或鏡頭")
-        SecondaryButton("路線提醒", { vm.go(Screen.ROUTE) }, minHeight = 96.dp, sub = "使用者 B・出發前檢查路線上的路障回報")
-        SecondaryButton("治理端", { vm.go(Screen.ADMIN) }, minHeight = 96.dp, sub = "承辦人員・查看共享路況，更新處理狀態")
-        SecondaryButton("快速掃描（v1 障礙提醒）", { vm.go(Screen.QUICK_SCAN) }, minHeight = 76.dp, sub = "不用校正，只提醒行進範圍內的障礙物")
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            WeightedButton("我的紀錄", { vm.go(Screen.HISTORY) })
-            WeightedButton("設定", { vm.go(Screen.SETTINGS) })
+        SecondaryButton("設定", { vm.go(Screen.SETTINGS) }, minHeight = 64.dp)
+        FoldSection(vm, "hub_more", "更多功能（路線、治理端、紀錄）") {
+            SecondaryButton("路線提醒", { vm.go(Screen.ROUTE) }, minHeight = 96.dp, sub = "使用者 B・出發前檢查路線上的路障回報")
+            SecondaryButton("治理端", { vm.go(Screen.ADMIN) }, minHeight = 96.dp, sub = "承辦人員・查看共享路況，更新處理狀態")
+            SecondaryButton("快速掃描（v1 障礙提醒）", { vm.go(Screen.QUICK_SCAN) }, minHeight = 76.dp, sub = "不用校正，只提醒行進範圍內的障礙物")
+            SecondaryButton("我的紀錄", { vm.go(Screen.HISTORY) })
         }
-        PrivacyLine()
+        PrivacyLine(privacyText(vm))
     }
 }
 
@@ -119,15 +119,16 @@ fun SourceScreen(vm: V2ViewModel) {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }, minHeight = 92.dp)
         }
-        SectionTitle("或用示範畫面")
-        DemoScenes.Key.entries.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { k ->
-                    WeightedButton(k.zh, { vm.demoKey = k }, selected = vm.demoKey == k, minHeight = 72.dp, sub = "預期：${k.expect}")
+        FoldSection(vm, "source_demo", "或用示範畫面") {
+            DemoScenes.Key.entries.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { k ->
+                        WeightedButton(k.zh, { vm.demoKey = k }, selected = vm.demoKey == k, minHeight = 72.dp, sub = "預期：${k.expect}")
+                    }
                 }
             }
+            SecondaryButton("用「${vm.demoKey.zh}」開始", { vm.startDemo(vm.demoKey) })
         }
-        SecondaryButton("用「${vm.demoKey.zh}」開始", { vm.startDemo(vm.demoKey) })
     }
 }
 
@@ -135,7 +136,7 @@ fun SourceScreen(vm: V2ViewModel) {
 @Composable
 fun CalibrateScreen(vm: V2ViewModel) {
     var help by remember { mutableStateOf(!vm.hasSavedCalibration && vm.calibPts.isEmpty()) }
-    var collapsed by rememberSaveable { mutableStateOf(false) }
+    val collapsed = vm.isFolded("calibrate")
     val content: @Composable () -> Unit = {
         if (vm.kind == SourceKind.LIVE) KeepScreenOnV2()
         Box(Modifier.fillMaxSize().background(V2Colors.Bg)) {
@@ -181,12 +182,12 @@ fun CalibrateScreen(vm: V2ViewModel) {
               if (collapsed) {
                 // 收起時只留最常用的三顆，畫面留給鏡頭
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    WeightedButton("展開按鈕", { collapsed = false })
+                    WeightedButton("展開按鈕", { vm.setFolded("calibrate", false) })
                     WeightedButton("復原一點", { vm.undoCalibPoint() })
                     if (vm.calibReady) WeightedButton("完成校正", { vm.finishCalibration() }, primary = true)
                 }
               } else {
-                SecondaryButton("收起按鈕，看大畫面", { collapsed = true })
+                SecondaryButton("收起按鈕，看大畫面", { vm.setFolded("calibrate", true) })
                 if (vm.kind == SourceKind.LIVE) {
                     ToggleRow("我已確認矩形橫跨整個人行道，且鏡頭固定在同一平坦路面上", null, vm.liveConfirmed) { vm.toggleLiveConfirm() }
                 }
@@ -217,7 +218,7 @@ fun CalibrateScreen(vm: V2ViewModel) {
 @Composable
 fun JudgeScreen(vm: V2ViewModel) {
     val live = vm.kind == SourceKind.LIVE
-    var collapsed by rememberSaveable { mutableStateOf(false) }
+    val collapsed = vm.isFolded("judge")
     val content: @Composable () -> Unit = {
         if (live) KeepScreenOnV2()
         Box(Modifier.fillMaxSize().background(V2Colors.Bg)) {
@@ -274,12 +275,16 @@ fun JudgeScreen(vm: V2ViewModel) {
                 } else if (collapsed) {
                     // 收起時只留兩顆，畫面留給鏡頭
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        WeightedButton("展開按鈕", { collapsed = false })
+                        WeightedButton("展開按鈕", { vm.setFolded("judge", false) })
                         WeightedButton("我要回報", { vm.openManualReport() })
                     }
                 } else {
-                    SecondaryButton("收起按鈕，看大畫面", { collapsed = true })
+                    SecondaryButton("收起按鈕，看大畫面", { vm.setFolded("judge", true) })
                     vm.reportMsg?.let { BodyText(it, bold = true) }
+                    SecondaryButton(
+                        "路面辨識：${vm.segModel.zh}", { vm.toggleSegModel() },
+                        sub = "點一下切換新／舊模型，比較哪個判斷比較準",
+                    )
                     if (live) {
                         vm.autoStatus?.let { BodyText(it, size = 14, color = V2Colors.Text, bold = true) }
                         SecondaryButton(
@@ -390,7 +395,7 @@ fun GridScreen(vm: V2ViewModel) {
                 }
             }
         }
-        Legend()
+        FoldSection(vm, "grid_legend", "圖例") { Legend() }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (vm.kind != SourceKind.LIVE) WeightedButton("標註修正", { vm.go(Screen.ANNOTATE) })
             WeightedButton("回到畫面", { vm.back() }, primary = true)
@@ -478,7 +483,15 @@ fun AnnotateScreen(vm: V2ViewModel) {
         )
         Text(vm.annotHint, color = V2Colors.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 21.sp,
             modifier = Modifier.semantics { contentDescription = vm.annotHint })
-        if (vm.mode == AnnotMode.ANNOTATE) {
+        val folded = vm.isFolded("annotate")
+        if (vm.mode == AnnotMode.ANNOTATE && folded) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FoldCell(vm, "annotate")
+                if (vm.annotStep == AnnotateStep.DRAW && vm.draft.size >= 3) WeightedButton("完成這個範圍", { vm.closeDraft() }, primary = true)
+                WeightedButton("復原一點", { vm.undoAnnot() })
+            }
+        } else if (vm.mode == AnnotMode.ANNOTATE) {
+            FoldButton(vm, "annotate")
             if (vm.annotStep == AnnotateStep.CHOOSE) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RegionKind.entries.forEach { k -> WeightedButton(k.zh, { vm.chooseRegion(k) }) }
@@ -498,7 +511,7 @@ fun AnnotateScreen(vm: V2ViewModel) {
                 WeightedButton("清除圈選", { vm.clearAnnotations() }, danger = true)
             }
         }
-        BodyText("即時鏡頭持續變動，只能用照片或暫停的影片標註。換畫面後，舊的標註會自動清除。", size = 13, color = V2Colors.Muted)
+        if (!folded) BodyText("即時鏡頭持續變動，只能用照片或暫停的影片標註。換畫面後，舊的標註會自動清除。", size = 13, color = V2Colors.Muted)
     }
 }
 
@@ -543,6 +556,8 @@ fun VideoScreen(vm: V2ViewModel) {
             WeightedButton(if (vm.playing) "暫停" else "播放", { vm.playing = !vm.playing }, weight = 1.2f, primary = true, minHeight = 72.dp)
             WeightedButton("向前 $j", { vm.seekBy(vm.jumpSec) }, minHeight = 72.dp)
         }
+        FoldButton(vm, "video")
+        if (!vm.isFolded("video")) {
         listOf(listOf(0.5, 1.0, 5.0), listOf(10.0, 30.0, 60.0)).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { s -> WeightedButton(jumpLabel(s), { vm.jumpSec = s }, selected = vm.jumpSec == s) }
@@ -574,6 +589,7 @@ fun VideoScreen(vm: V2ViewModel) {
             WeightedButton("暫停並標註", { vm.playing = false; vm.go(Screen.ANNOTATE) })
         }
         BodyText(vm.scanStatus, size = 13, color = V2Colors.Muted)
+        }
     }
 }
 
@@ -591,26 +607,31 @@ fun ParamsScreen(vm: V2ViewModel) {
         InfoCard {
             BodyText("在要通過的平坦路面量出矩形，到「地面校正」依序點【近左、近右、遠右、遠左】四角。影片請先暫停；鏡頭角度改變時要重新校正。", size = 15)
         }
-        SectionTitle("校正矩形")
-        Stepper("矩形寬（公分）", s.rectWidthCm, null, 5.0, 20.0) { vm.updateSettings(s.copy(rectWidthCm = it)) }
-        Stepper("矩形長（公分）", s.rectLengthCm, null, 5.0, 20.0) { vm.updateSettings(s.copy(rectLengthCm = it)) }
-        Stepper("輪椅前緣到矩形近端（公分）", s.nearCm, null, 5.0, 0.0) { vm.updateSettings(s.copy(nearCm = it)) }
-        SectionTitle("通道範圍")
-        Stepper("通道左緣外推（公分）", s.edgeLeftCm, null, 5.0, -100.0) { vm.updateSettings(s.copy(edgeLeftCm = it)) }
-        Stepper("通道右緣外推（公分）", s.edgeRightCm, null, 5.0, -100.0) { vm.updateSettings(s.copy(edgeRightCm = it)) }
-        Stepper("分析到多遠（公分）", s.rangeCm, s.nearCm + s.rectLengthCm, 10.0, 20.0, "自動＝矩形遠端") { vm.updateSettings(s.copy(rangeCm = it)) }
-        Stepper("輪椅中心相對矩形中線（公分）", s.startXCm, null, 5.0, -100.0) { vm.updateSettings(s.copy(startXCm = it)) }
-        SectionTitle("判斷精度")
-        Stepper("格子大小（公分）", s.cellCm, null, 1.0, 2.0, max = 20.0) { vm.updateSettings(s.copy(cellCm = it)) }
-        Stepper("量測誤差（公分）", s.marginCm, null, 1.0, 0.0, max = 30.0) { vm.updateSettings(s.copy(marginCm = it)) }
-        SectionTitle("輪椅尺寸（自動＝依行動方式）")
-        Stepper("實量車寬（公分）", s.widthCm, vm.profile.widthCm, 1.0, 30.0, "自動＝${vm.profile.name} ${vm.profile.widthCm.roundToInt()}") { vm.updateSettings(s.copy(widthCm = it)) }
-        Stepper("實量兩側餘裕（公分）", s.sideCm, vm.profile.sideMarginCm, 1.0, 0.0, "自動＝每側 ${vm.profile.sideMarginCm.roundToInt()}") { vm.updateSettings(s.copy(sideCm = it)) }
-        SecondaryButton("全部改回自動與預設值", { vm.updateSettings(ParamSettings()) })
-        SectionTitle("顯示與語音")
-        ToggleRow("語音提示與聆聽", "結果念出來；回報時可用說的回答", vm.voiceOn) { vm.voiceOn = !vm.voiceOn }
-        ToggleRow("顯示物件框", "偵測框內保留為未知", vm.boxesOn) { vm.toggleBoxes() }
-        SecondaryButton("清除校正", { vm.clearCalibration() }, danger = true)
+        FoldSection(vm, "params_1", "校正矩形") {
+            Stepper("矩形寬（公分）", s.rectWidthCm, null, 5.0, 20.0) { vm.updateSettings(s.copy(rectWidthCm = it)) }
+            Stepper("矩形長（公分）", s.rectLengthCm, null, 5.0, 20.0) { vm.updateSettings(s.copy(rectLengthCm = it)) }
+            Stepper("輪椅前緣到矩形近端（公分）", s.nearCm, null, 5.0, 0.0) { vm.updateSettings(s.copy(nearCm = it)) }
+        }
+        FoldSection(vm, "params_2", "通道範圍") {
+            Stepper("通道左緣外推（公分）", s.edgeLeftCm, null, 5.0, -100.0) { vm.updateSettings(s.copy(edgeLeftCm = it)) }
+            Stepper("通道右緣外推（公分）", s.edgeRightCm, null, 5.0, -100.0) { vm.updateSettings(s.copy(edgeRightCm = it)) }
+            Stepper("分析到多遠（公分）", s.rangeCm, s.nearCm + s.rectLengthCm, 10.0, 20.0, "自動＝矩形遠端") { vm.updateSettings(s.copy(rangeCm = it)) }
+            Stepper("輪椅中心相對矩形中線（公分）", s.startXCm, null, 5.0, -100.0) { vm.updateSettings(s.copy(startXCm = it)) }
+        }
+        FoldSection(vm, "params_3", "判斷精度") {
+            Stepper("格子大小（公分）", s.cellCm, null, 1.0, 2.0, max = 20.0) { vm.updateSettings(s.copy(cellCm = it)) }
+            Stepper("量測誤差（公分）", s.marginCm, null, 1.0, 0.0, max = 30.0) { vm.updateSettings(s.copy(marginCm = it)) }
+        }
+        FoldSection(vm, "params_4", "輪椅尺寸（自動＝依行動方式）") {
+            Stepper("實量車寬（公分）", s.widthCm, vm.profile.widthCm, 1.0, 30.0, "自動＝${vm.profile.name} ${vm.profile.widthCm.roundToInt()}") { vm.updateSettings(s.copy(widthCm = it)) }
+            Stepper("實量兩側餘裕（公分）", s.sideCm, vm.profile.sideMarginCm, 1.0, 0.0, "自動＝每側 ${vm.profile.sideMarginCm.roundToInt()}") { vm.updateSettings(s.copy(sideCm = it)) }
+            SecondaryButton("全部改回自動與預設值", { vm.updateSettings(ParamSettings()) })
+        }
+        FoldSection(vm, "params_5", "顯示與語音") {
+            ToggleRow("語音提示與聆聽", "結果念出來；回報時可用說的回答", vm.voiceOn) { vm.voiceOn = !vm.voiceOn }
+            ToggleRow("顯示物件框", "偵測框內保留為未知", vm.boxesOn) { vm.toggleBoxes() }
+            SecondaryButton("清除校正", { vm.clearCalibration() }, danger = true)
+        }
         InfoCard(dashed = true) {
             BodyText("v2 限制：只判斷平坦路面上已校正的一小段；尚未計入車身長度與轉彎；距離與左右方向未經實測驗證，因此語音不報數字、不說「可以通過」。影像只在手機內處理，不上傳。", size = 14, color = V2Colors.Muted)
         }

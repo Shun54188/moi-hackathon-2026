@@ -55,19 +55,56 @@ class GuideTest {
         assertTrue(withChair.none { it.unknown })
     }
 
-    @Test fun `穩定後才唸、改變才再唸、前方很近每 4 秒提醒`() {
+    @Test fun `前方很近看到就唸、之後每 4 秒提醒`() {
         val s = GuideSpeaker()
         val chair = GuideCue(Direction.FRONT, Band.NEAR, "椅子", false)
-        assertNull(s.offer(chair, 0))
-        assertNull(s.offer(chair, 250))
-        val first = s.offer(chair, 500)
+        val first = s.offer(chair, 0)
         assertEquals("前方有椅子，很近", first!!.text)
         assertEquals(Vibe.LONG2, first.vibe)
+        assertTrue(first.urgent)
+        assertNull(s.offer(chair, 250))
         assertNull(s.offer(chair, 1000))
-        assertNotNull("4 秒後提醒", s.offer(chair, 4600))
+        assertNotNull("4 秒後提醒", s.offer(chair, 4100))
         // 消失：不出聲
-        assertNull(s.offer(null, 5000)); assertNull(s.offer(null, 5250)); assertNull(s.offer(null, 5500))
+        assertNull(s.offer(null, 5000)); assertNull(s.offer(null, 5250))
         assertEquals("未偵測到已知障礙物", s.current())
+    }
+
+    @Test fun `普通提醒連續 2 次才唸`() {
+        val s = GuideSpeaker()
+        val moto = GuideCue(Direction.LEFT, Band.MID, "機車", false)
+        assertNull(s.offer(moto, 0))
+        assertEquals("左前方有機車", s.offer(moto, 300)!!.text)
+    }
+
+    @Test fun `同一個東西只是變遠，不重唸`() {
+        val s = GuideSpeaker()
+        val near = GuideCue(Direction.FRONT, Band.NEAR, "椅子", false)
+        assertNotNull(s.offer(near, 0))
+        val mid = near.copy(band = Band.MID)
+        assertNull(s.offer(mid, 300)); assertNull(s.offer(mid, 600))
+        assertEquals(Band.MID, s.stable!!.band)
+        // 又變近：要唸
+        assertNotNull(s.offer(near, 900))
+    }
+
+    @Test fun `轉彎後：新東西 1 次就唸，和剛才同一句也重唸`() {
+        val s = GuideSpeaker()
+        val moto = GuideCue(Direction.LEFT, Band.MID, "機車", false)
+        s.offer(moto, 0); assertNotNull(s.offer(moto, 300))
+        s.sceneChanged(1000)
+        assertNotNull(s.offer(moto, 1100))
+        // 快速期過了：恢復 2 次
+        s.sceneChanged(5000, fastMs = 0)
+        assertNull(s.offer(moto, 5100))
+    }
+
+    @Test fun `太近：框很大或貼底邊 → 前方很近`() {
+        val huge = obj("障礙物", 0.1, 0.2, 0.9, 0.9)
+        assertEquals(GuideCue(Direction.FRONT, Band.NEAR, "障礙物", false), GuideAssessor.cues(listOf(huge), null).single())
+        val touching = obj("椅子", 0.62, 0.7, 0.75, 1.0)
+        val far = GuideAssessor.cues(listOf(touching), null, footprint = { GuideAssessor.Footprint(10.0, 40.0, 200.0) })
+        assertEquals(Band.NEAR, far.single().band)
     }
 
     @Test fun `偶爾一幀誤判不會唸`() {
@@ -121,5 +158,26 @@ class GuideTest {
     @Test fun `擋住的地方已經有偵測框 → 不重複報`() {
         val chair = GuideObject("椅子", false, 0.35, 0.5, 0.65, 0.73)
         assertNull(UnknownObstacle.detect(groundMask(20), region, 1000, 1000, listOf(chair)))
+    }
+
+    @Test fun `腳前地面比例`() {
+        assertEquals(1.0, UnknownObstacle.nearGroundFraction(groundMask(null), region, 1000, 1000)!!, 1e-9)
+        assertEquals(0.0, UnknownObstacle.nearGroundFraction(groundMask(39), region, 1000, 1000)!!, 1e-9)
+    }
+
+    // ── 樓梯 ──
+    private fun stairsLabels(fromRow: Int): List<tw.hackathon.wuai.judge.SegLabel> {
+        val w = 40; val h = 40
+        val data = ByteArray(w * h)
+        for (r in fromRow until h) for (c in 0 until w) data[r * w + c] = 1
+        return listOf(tw.hackathon.wuai.judge.SegLabel("stairs", Mask(w, h, data)))
+    }
+
+    @Test fun `行進範圍有樓梯 → 報樓梯，不另報東西擋住`() {
+        // 遮罩 40 列對應影像 y 0.40～1.00；第 30 列以下是樓梯 → y 0.85 以上 → 很近
+        assertEquals(Band.NEAR, UnknownObstacle.stairs(stairsLabels(30), region, 1000, 1000))
+        assertNull(UnknownObstacle.stairs(emptyList(), region, 1000, 1000))
+        val cues = GuideAssessor.cues(emptyList(), Band.MID, stairs = Band.NEAR)
+        assertEquals("前方有樓梯或台階，很近", cues.single().message)
     }
 }
