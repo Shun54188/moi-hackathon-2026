@@ -14,7 +14,7 @@
     "name": "output0",
     "shape": [
       1,
-      14,
+      15,
       8400
     ]
   },
@@ -28,14 +28,16 @@
     "cone",
     "trash_bin",
     "barrier",
-    "stall"
+    "stall",
+    "stairs"
   ],
-  "cpu_ms_per_image": 25.9,
+  "cpu_ms_per_image": 29.9,
+  "cpu_ms_note": "re-measured with no training job running (30 runs, random input) (export.py measured 112.7 ms while another training job was using the CPU)",
   "checks": [
     {
       "image": "magong_-hvcF2OB_MA_01572.6s.jpg",
-      "pytorch_boxes": 14,
-      "onnx_boxes": 14,
+      "pytorch_boxes": 13,
+      "onnx_boxes": 13,
       "mean_iou": 0.999
     },
     {
@@ -46,9 +48,9 @@
     },
     {
       "image": "taipei_1Q6Kpw70pcU_02605.6s.jpg",
-      "pytorch_boxes": 6,
-      "onnx_boxes": 6,
-      "mean_iou": 1.0
+      "pytorch_boxes": 12,
+      "onnx_boxes": 12,
+      "mean_iou": 0.999
     },
     {
       "image": "taipei_XwNGQNQUF4E_02966.0s.jpg",
@@ -58,8 +60,8 @@
     },
     {
       "image": "taipei_ZnYsvjvxyP8_01567.6s.jpg",
-      "pytorch_boxes": 35,
-      "onnx_boxes": 35,
+      "pytorch_boxes": 43,
+      "onnx_boxes": 43,
       "mean_iou": 1.0
     }
   ]

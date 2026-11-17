@@ -15,6 +15,7 @@ v1 弱類別標註複查：用視覺語言模型（Qwen2.5-VL-7B）逐框判斷�
   python verify_labels.py run      # 對所有候選框問模型，結果寫進 data/verify.jsonl（可中斷，再執行會接著做）
   python verify_labels.py audit    # 抽樣畫出模型的答案（data/verify_audit/，只在本機看，有人臉不要上傳）
   python verify_labels.py apply    # 依結果改寫標註（先把原標註備份到 data/dataset/labels_v0/）
+  python verify_labels.py run --set stairs   # v2：樓梯、高低差、斜坡（候選框 data/candidates_stairs.jsonl）
 
 授權：Qwen2.5-VL-7B-Instruct 是 Apache-2.0。
 """
@@ -63,6 +64,41 @@ MIN_PROB = 0.5
 # 改成別的類別風險較高，要更有把握才改；抽查發現疊起來的塑膠凳常被答成 B（垃圾桶）→ 桌椅不改成垃圾桶
 RELABEL_PROB = 0.8
 NO_RELABEL = {(9, 7)}
+MARGIN = 0.3  # 裁圖時框外保留的環境（框長邊的比例）
+SIGN_RULE = True  # 和既有招牌框重疊一半以上的丟掉
+BACKUP = "labels_v0"
+SUMMARY = "verify_summary.json"
+AUDIT = "verify_audit"
+
+# v2（11-17）：樓梯、高低差、斜坡。DINO 分不出上下樓梯，由模型看周圍環境判斷方向，
+# 所以裁圖保留較多環境；四類之間互相改類別是預期中的事（例如往上↔往下），門檻放寬。
+SETS = {
+    "weak": {},
+    "stairs": dict(
+        CAND=HERE / "data" / "candidates_stairs.jsonl",
+        OUT=HERE / "data" / "verify_stairs.jsonl",
+        WEAK=(10, 11, 12, 13),
+        PROMPT="""The red rectangle marks a region in a street photo of a sidewalk or shop arcade in Taiwan, taken by a person walking forward.
+Which option best describes what is inside the red rectangle? Answer with one letter only.
+A. stairs going up: two or more steps rising away from the camera
+B. stairs going down: two or more steps descending away from the camera, seen from above
+C. a single step, a curb, or a raised edge where the ground level changes
+D. a ramp or sloped walkway
+E. flat ground, floor, road or crosswalk with no level change
+F. a wall, door, shop front, railing, escalator or furniture
+G. a vehicle, person or other object
+H. something else, or not clearly visible""",
+        LETTERS="ABCDEFGH",
+        LETTER_CLASS={"A": 10, "B": 11, "C": 12, "D": 13},
+        RELABEL_PROB=0.6,
+        NO_RELABEL=set(),
+        MARGIN=0.6,
+        SIGN_RULE=False,
+        BACKUP="labels_v1",
+        SUMMARY="verify_stairs_summary.json",
+        AUDIT="verify_audit_stairs",
+    ),
+}
 
 
 def label_file(img: Path) -> Path:
@@ -105,7 +141,7 @@ def gather() -> list[dict]:
 def crop(bgr: np.ndarray, box) -> Image.Image:
     H, W = bgr.shape[:2]
     x1, y1, x2, y2 = box
-    m = max(0.3 * max(x2 - x1, y2 - y1), 24)
+    m = max(MARGIN * max(x2 - x1, y2 - y1), 24)
     X1, Y1, X2, Y2 = int(max(0, x1 - m)), int(max(0, y1 - m)), int(min(W, x2 + m)), int(min(H, y2 + m))
     c = bgr[Y1:Y2, X1:X2].copy()
     s = CROP / max(c.shape[:2])
@@ -201,7 +237,7 @@ def cmd_audit(a) -> int:
         for b in it["boxes"]:
             if a.src in ("all", b["src"]):
                 by[b["cls"]].append((it["image"], b))
-    out = HERE / "data" / "verify_audit"
+    out = HERE / "data" / AUDIT
     out.mkdir(parents=True, exist_ok=True)
     random.seed(a.seed)
     for c in WEAK:
@@ -235,7 +271,7 @@ def cmd_apply(a) -> int:
     unverified = [i for i, it in res.items() if any("answer" not in b for b in it["boxes"])]
     if unverified:
         raise SystemExit(f"有 {len(unverified)} 張圖還沒複查完，先跑完 verify_labels.py run")
-    backup = DS / "labels_v0"
+    backup = DS / BACKUP
     if not backup.exists():
         shutil.copytree(DS / "labels", backup)
         print(f"原標註已備份到 {backup}")
@@ -268,7 +304,7 @@ def cmd_apply(a) -> int:
                     cand.append((c, b["box"], b["prob"]))
             # 抽查發現 A 字立牌偶爾被答成 D（桌椅、貨架）：和既有「招牌」框重疊一半以上的丟掉
             signs = [r[1:] for r in read_labels(img, h, w) if r[0] == SIGN]
-            if cand and signs:
+            if cand and signs and SIGN_RULE:
                 ov = box_iou(torch.tensor([x[1] for x in cand]), torch.tensor(signs)).max(1).values
                 for x, o in zip(cand, ov.tolist()):
                     if o > 0.5:
@@ -284,23 +320,27 @@ def cmd_apply(a) -> int:
         f.write_text("\n".join(keep + new) + ("\n" if keep or new else ""), encoding="utf-8")
     for cache in (DS / "labels").glob("*.cache"):
         cache.unlink()
-    names = {5: "goods", 7: "trash_bin", 8: "barrier", 9: "stall"}
+    import yaml
+    names = {int(k): v for k, v in yaml.safe_load((HERE / "classes.yaml").read_text(encoding="utf-8"))["names"].items()}
     print("框數（全部 split）：" + "、".join(f"{names[c]} {before[c]}→{after[c]}" for c in WEAK))
     print("候選框處理：" + "、".join(f"{s}/{k} {n}" for (s, k), n in sorted(stat.items())))
     summary = {"before": {names[c]: before[c] for c in WEAK}, "after": {names[c]: after[c] for c in WEAK},
                "decisions": {f"{s}/{k}": n for (s, k), n in sorted(stat.items())}, "min_prob": MIN_PROB, "relabel_prob": RELABEL_PROB, "model": MODEL}
-    (HERE / "runs" / "verify_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    (HERE / "runs" / SUMMARY).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description="弱類別標註複查（Qwen2.5-VL）")
     p.add_argument("cmd", choices=["run", "audit", "apply"])
+    p.add_argument("--set", default="weak", choices=list(SETS), help="weak：v1 弱類別；stairs：v2 樓梯、高低差、斜坡")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--src", default="v0", choices=["v0", "dino", "all"], help="audit 抽樣的來源")
     p.add_argument("--seed", type=int, default=1)
     a = p.parse_args()
+    # 依 --set 換掉上方的模組層級設定（題目、類別、檔名）
+    globals().update(SETS[a.set])
     return {"run": cmd_run, "audit": cmd_audit, "apply": cmd_apply}[a.cmd](a)
 
 

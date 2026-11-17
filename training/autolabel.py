@@ -53,6 +53,8 @@ COCO_CLASSES = {"motorcycle", "bicycle", "car", "person"}
 CLASS_BOX_THR = {"stall": 0.40, "sign": 0.30}
 # DINO 類別的框比 COCO 類別更容易誤判成整面牆，面積上限較嚴
 DINO_MAX_AREA = 0.35
+# v2：近距離的樓梯、斜坡本來就會佔大半個畫面，這幾類用一般上限（--max-area）
+LARGE_CLASSES = {"stairs", "stairs_up", "stairs_down", "ramp"}
 # DINO 類別都是「貼地」的障礙物（App 用框底邊判斷遠近）。底邊在畫面上半部的
 # 通常是高掛的店招、窗戶，不是會擋路的東西 → 丟掉
 DINO_MIN_BOTTOM = 0.5
@@ -121,7 +123,8 @@ def finalize(cand, h, w, a, dino_ids=frozenset()):
     for cid, x1, y1, x2, y2, s in cand:
         x1, y1, x2, y2 = max(0.0, x1), max(0.0, y1), min(float(w), x2), min(float(h), y2)
         area = (x2 - x1) * (y2 - y1)
-        max_area = min(a.max_area, DINO_MAX_AREA) if cid in dino_ids else a.max_area
+        large = cid in getattr(a, "large_ids", ())
+        max_area = min(a.max_area, DINO_MAX_AREA) if cid in dino_ids and not large else a.max_area
         if area < a.min_area * w * h or area > max_area * w * h:
             continue
         if cid in dino_ids and y2 < DINO_MIN_BOTTOM * h:
@@ -225,6 +228,7 @@ def main() -> int:
         prompts.append((cid, thr, processor.tokenizer([text], return_tensors="pt"), head_words(text)))
         print(f"  {n}（box {thr}）：{text}", flush=True)
     dino_ids = frozenset(cid for cid, _ in dino_classes)
+    a.large_ids = frozenset(cid for cid, n in names.items() if n in LARGE_CLASSES)
 
     dl = DataLoader(Frames(imgs, processor), batch_size=a.batch, num_workers=a.workers,
                     collate_fn=collate, pin_memory=dev == "cuda", persistent_workers=a.workers > 0)

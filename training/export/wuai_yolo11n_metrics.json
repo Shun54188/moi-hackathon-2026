@@ -1,137 +1,149 @@
 {
   "val": {
-    "mAP50": 0.482,
-    "mAP50_95": 0.325,
-    "precision": 0.564,
-    "recall": 0.465,
+    "mAP50": 0.474,
+    "mAP50_95": 0.318,
+    "precision": 0.614,
+    "recall": 0.431,
     "per_class": {
       "motorcycle": {
-        "precision": 0.692,
-        "recall": 0.827,
-        "mAP50": 0.832,
-        "mAP50_95": 0.523
+        "precision": 0.734,
+        "recall": 0.792,
+        "mAP50": 0.822,
+        "mAP50_95": 0.519
       },
       "bicycle": {
-        "precision": 0.357,
-        "recall": 0.325,
-        "mAP50": 0.282,
-        "mAP50_95": 0.169
+        "precision": 0.448,
+        "recall": 0.333,
+        "mAP50": 0.293,
+        "mAP50_95": 0.174
       },
       "car": {
-        "precision": 0.765,
-        "recall": 0.772,
-        "mAP50": 0.83,
-        "mAP50_95": 0.648
+        "precision": 0.824,
+        "recall": 0.756,
+        "mAP50": 0.829,
+        "mAP50_95": 0.65
       },
       "person": {
-        "precision": 0.774,
-        "recall": 0.788,
-        "mAP50": 0.848,
-        "mAP50_95": 0.596
+        "precision": 0.824,
+        "recall": 0.777,
+        "mAP50": 0.857,
+        "mAP50_95": 0.605
       },
       "sign": {
-        "precision": 0.467,
-        "recall": 0.315,
-        "mAP50": 0.341,
-        "mAP50_95": 0.225
+        "precision": 0.502,
+        "recall": 0.299,
+        "mAP50": 0.328,
+        "mAP50_95": 0.216
       },
       "goods": {
-        "precision": 0.415,
-        "recall": 0.12,
-        "mAP50": 0.122,
-        "mAP50_95": 0.068
+        "precision": 0.316,
+        "recall": 0.113,
+        "mAP50": 0.101,
+        "mAP50_95": 0.054
       },
       "cone": {
-        "precision": 0.799,
-        "recall": 0.559,
-        "mAP50": 0.657,
-        "mAP50_95": 0.433
+        "precision": 0.864,
+        "recall": 0.563,
+        "mAP50": 0.677,
+        "mAP50_95": 0.45
       },
       "trash_bin": {
-        "precision": 0.345,
-        "recall": 0.33,
-        "mAP50": 0.261,
-        "mAP50_95": 0.199
+        "precision": 0.461,
+        "recall": 0.263,
+        "mAP50": 0.3,
+        "mAP50_95": 0.227
       },
       "barrier": {
-        "precision": 0.505,
-        "recall": 0.241,
-        "mAP50": 0.247,
-        "mAP50_95": 0.154
+        "precision": 0.569,
+        "recall": 0.183,
+        "mAP50": 0.246,
+        "mAP50_95": 0.15
       },
       "stall": {
-        "precision": 0.525,
-        "recall": 0.37,
-        "mAP50": 0.399,
-        "mAP50_95": 0.232
+        "precision": 0.574,
+        "recall": 0.417,
+        "mAP50": 0.431,
+        "mAP50_95": 0.254
+      },
+      "stairs": {
+        "precision": 0.641,
+        "recall": 0.243,
+        "mAP50": 0.334,
+        "mAP50_95": 0.195
       }
     }
   },
   "test": {
-    "mAP50": 0.467,
-    "mAP50_95": 0.301,
-    "precision": 0.563,
-    "recall": 0.434,
+    "mAP50": 0.444,
+    "mAP50_95": 0.286,
+    "precision": 0.554,
+    "recall": 0.412,
     "per_class": {
       "motorcycle": {
-        "precision": 0.672,
-        "recall": 0.783,
-        "mAP50": 0.8,
-        "mAP50_95": 0.483
+        "precision": 0.687,
+        "recall": 0.772,
+        "mAP50": 0.802,
+        "mAP50_95": 0.49
       },
       "bicycle": {
-        "precision": 0.574,
-        "recall": 0.433,
-        "mAP50": 0.463,
-        "mAP50_95": 0.261
+        "precision": 0.613,
+        "recall": 0.427,
+        "mAP50": 0.478,
+        "mAP50_95": 0.262
       },
       "car": {
-        "precision": 0.741,
-        "recall": 0.702,
-        "mAP50": 0.769,
-        "mAP50_95": 0.52
+        "precision": 0.756,
+        "recall": 0.69,
+        "mAP50": 0.772,
+        "mAP50_95": 0.53
       },
       "person": {
-        "precision": 0.727,
-        "recall": 0.819,
-        "mAP50": 0.855,
-        "mAP50_95": 0.607
+        "precision": 0.755,
+        "recall": 0.817,
+        "mAP50": 0.863,
+        "mAP50_95": 0.618
       },
       "sign": {
-        "precision": 0.47,
-        "recall": 0.304,
-        "mAP50": 0.318,
-        "mAP50_95": 0.209
+        "precision": 0.481,
+        "recall": 0.305,
+        "mAP50": 0.316,
+        "mAP50_95": 0.204
       },
       "goods": {
-        "precision": 0.441,
-        "recall": 0.056,
-        "mAP50": 0.127,
-        "mAP50_95": 0.083
+        "precision": 0.283,
+        "recall": 0.083,
+        "mAP50": 0.114,
+        "mAP50_95": 0.08
       },
       "cone": {
-        "precision": 0.791,
-        "recall": 0.642,
-        "mAP50": 0.714,
-        "mAP50_95": 0.448
+        "precision": 0.809,
+        "recall": 0.622,
+        "mAP50": 0.71,
+        "mAP50_95": 0.438
       },
       "trash_bin": {
-        "precision": 0.334,
-        "recall": 0.201,
-        "mAP50": 0.209,
-        "mAP50_95": 0.154
+        "precision": 0.3,
+        "recall": 0.212,
+        "mAP50": 0.185,
+        "mAP50_95": 0.134
       },
       "barrier": {
-        "precision": 0.385,
-        "recall": 0.094,
-        "mAP50": 0.099,
-        "mAP50_95": 0.056
+        "precision": 0.41,
+        "recall": 0.101,
+        "mAP50": 0.109,
+        "mAP50_95": 0.071
       },
       "stall": {
-        "precision": 0.496,
-        "recall": 0.302,
-        "mAP50": 0.317,
-        "mAP50_95": 0.192
+        "precision": 0.45,
+        "recall": 0.33,
+        "mAP50": 0.325,
+        "mAP50_95": 0.205
+      },
+      "stairs": {
+        "precision": 0.553,
+        "recall": 0.167,
+        "mAP50": 0.208,
+        "mAP50_95": 0.11
       }
     }
   }

@@ -2,6 +2,7 @@
 
 目標：讓 App 認得現有模型不認得的東西（招牌、紙箱、三角錐、垃圾桶、施工圍籬、攤販桌椅），
 並對台灣常見的機車、自行車更準。類別見 [classes.yaml](classes.yaml)。
+v2（11-17）多了「樓梯」偵測，以及新的**路面分割模型**（人行道／騎樓地面、車道、斑馬線、路緣，類別見 [seg_classes.yaml](seg_classes.yaml)）。
 
 > 素材來源與授權：見 [CREDITS.md](CREDITS.md)。**企畫書最後要標註「Taiwan Wanderer 台灣亂流散步」與「Taiwan Walker」頻道**（作者同意使用的條件）。
 >
@@ -19,10 +20,13 @@
 | 2b. 切 train／val／test（依時間） | Claude | `python select_subset.py --keep-every 1 --val 0.15 --test 0.15` | ✅ 9,364／2,014／2,012 張 |
 | 3. 自動預先標註 | Claude | `python autolabel.py`（YOLO11x＋Grounding DINO） | ✅ 11-12，約 14.3 萬個框 |
 | 3b. 弱類別標註機器複查 | Claude | `python verify_labels.py`（Qwen2.5-VL） | ✅ 11-12 v1：雜物、垃圾桶、圍籬、攤販桌椅 |
+| 3c. 樓梯標註（兩道機器確認） | Claude | `python verify_labels.py run --set stairs`、`python stairs_labels.py` | ✅ 11-17 v2：樓梯 2,242 框（抽查約 8 成正確）；樓梯上下、路緣、斜坡試過但錯太多，沒有採用 |
+| 3d. 路面分割自動標註 | Claude | `python seg_autolabel.py`（Mask2Former） | ✅ 11-17：13,390 張；導盲磚試過但幾乎都錯，沒有採用 |
 | 4. 人工檢查修正標註 | 你和組員 | 標註工具（X-AnyLabeling） | ⬜ **草稿版 v0 跳過**；下一步先檢查 test 集 |
-| 5. 訓練 | Claude | RTX 5090：`python train.py` | ✅ 11-12 草稿版 v1：YOLO11n、YOLO11s |
-| 6. 驗證、轉成手機格式 | Claude | `python export.py`、`python thresholds.py` | ✅ `export/wuai_yolo11n.onnx`、`wuai_yolo11s.onnx`＋每類門檻，結果見 **[TRAINING_REPORT.md](TRAINING_REPORT.md)** |
+| 5. 訓練 | Claude | RTX 5090：`python train.py`、`python train_seg.py` | ✅ 11-17 v2：YOLO11n、YOLO11s（11 類，含樓梯）；路面分割 SegFormer-B0 |
+| 6. 驗證、轉成手機格式 | Claude | `python export.py`、`python thresholds.py` | ✅ `export/wuai_yolo11n.onnx`、`wuai_yolo11s.onnx`（v2）＋每類門檻、`export/wuai_seg_b0_q8.onnx`（路面分割），結果見 **[TRAINING_REPORT.md](TRAINING_REPORT.md)** |
 | 7. 放進 App | Claude（另一台） | Gradle `copyYoloModel` 自動複製 | ✅ 11-12：App 優先使用 `wuai_yolo11n.onnx`＋每類門檻；雜物、垃圾桶、圍籬只唸「障礙物」；Redmi Note 11S 5G 每次約 0.31 秒 |
+| 7b. 樓梯、路面分割放進 App | 組員 | 見 TRAINING_REPORT.md §7、§8 | ⬜ v2 偵測模型 App 不用改程式（樓梯目前被忽略）；路面分割輸出改成 5 類，`SidewalkSegmenter` 要改對照 |
 
 ---
 

@@ -1,4 +1,4 @@
-# 自訓偵測模型的類別（第一版，10 類）
+# 自訓偵測模型的類別（v2，11 類；v0／v1 是前 10 類）
 # 英文名稱給訓練程式用；中文給 App 唸與標註時對照。
 # 要增減類別請先跟團隊確認：類別越多，每類需要的標註越多。
 #
@@ -18,6 +18,10 @@ names:
   7: trash_bin    # 垃圾桶、資源回收桶
   8: barrier      # 施工圍籬、欄杆、拒馬
   9: stall        # 攤販、店家擺出的桌椅、貨架
+  # v2（11-17）新增。原本規劃往上樓梯、往下樓梯、高低差、斜坡 4 類，抽查自動標註後只留「樓梯」：
+  #   上下方向現有影片判斷不可靠 → 合併；高低差（路緣）由路面分割模型負責；
+  #   斜坡自動標註只有約一半正確（電扶梯、地面燈條、自行車道常被當成斜坡）→ 等自己拍的影片（見 stairs_labels.py）
+  10: stairs      # 樓梯（兩階以上，往上或往下）
 
 zh:
   motorcycle: 機車
@@ -30,6 +34,7 @@ zh:
   trash_bin: 垃圾桶
   barrier: 圍籬
   stall: 攤販桌椅
+  stairs: 樓梯
 
 # 自動預先標註用的英文描述（開放詞彙模型用文字找物體）
 prompts:
@@ -45,3 +50,7 @@ prompts:
   trash_bin: "trash can . garbage bin . recycling bin"
   barrier: "construction fence . barrier . railing . barricade"
   stall: "table . chair . stool . shelf . street stall"
+  # v2：11-17 的候選框是用 4 句提示詞跑的（staircase . stairs . steps／stairs going down . descending staircase .
+  # stairway entrance／curb . step . raised edge of sidewalk／ramp . wheelchair ramp . sloped walkway），
+  # 再經 verify_labels.py --set stairs 與 stairs_labels.py 兩道確認
+  stairs: "staircase . stairs . steps . stairs going down . stairway entrance"

@@ -1,0 +1,38 @@
+# 路面分割模型的類別（v0，5 類）。訓練：train_seg.py；自動標註：seg_autolabel.py
+# 像素值 255 = 不計分（人孔蓋、水溝蓋、坑洞等，太少見、容易和地面混淆）
+
+names:
+  0: other          # 其他（建築、車、人、天空…）
+  1: sidewalk       # 人行道、騎樓地面、行人徒步區
+  2: road           # 車道、機車道、停車格
+  3: crosswalk      # 斑馬線
+  4: curb           # 路緣（人行道與車道的邊界石）
+
+zh:
+  other: 其他
+  sidewalk: 人行道
+  road: 車道
+  crosswalk: 斑馬線
+  curb: 路緣
+
+# Mapillary Vistas（Mask2Former 自動標註用）類別名稱 → 上面的 id
+vistas:
+  Sidewalk: 1
+  Pedestrian Area: 1
+  Curb Cut: 1
+  Road: 2
+  Bike Lane: 2
+  Service Lane: 2
+  Parking: 2
+  Lane Marking - General: 2
+  Crosswalk - Plain: 3
+  Lane Marking - Crosswalk: 3
+  Curb: 4
+  Manhole: 255
+  Catch Basin: 255
+  Pothole: 255
+
+# 導盲磚（11-17 試過、沒有採用）：Grounding DINO 找框 → Qwen2.5-VL 確認 → SAM2 切形狀，
+# 補進 933 張 mask；畫輪廓抽查 16 張只有約 1 張是真的導盲磚（多半是水溝蓋、整片人行道、路緣、花紋地磚），
+# 影片裡導盲磚太少。已還原標註、拿掉這一類，要等自己拍有導盲磚的影片。seg_autolabel.py --tactile 保留供之後使用。
+tactile_prompt: "tactile paving . yellow tactile tiles . braille blocks on the sidewalk"

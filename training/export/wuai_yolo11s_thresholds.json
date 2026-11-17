@@ -2,184 +2,201 @@
   "model": "wuai_yolo11s",
   "default": 0.25,
   "thresholds": {
-    "motorcycle": 0.43,
-    "bicycle": 0.29,
-    "car": 0.52,
-    "person": 0.44,
-    "sign": 0.18,
-    "goods": 0.18,
+    "motorcycle": 0.44,
+    "bicycle": 0.41,
+    "car": 0.56,
+    "person": 0.45,
+    "sign": 0.24,
+    "goods": 0.23,
     "cone": 0.2,
-    "trash_bin": 0.19,
-    "barrier": 0.15,
-    "stall": 0.35
+    "trash_bin": 0.21,
+    "barrier": 0.2,
+    "stall": 0.37,
+    "stairs": 0.35
   },
   "val": {
     "motorcycle": {
-      "f1_at_default": 0.761,
+      "f1_at_default": 0.758,
       "f1_at_thr": 0.796
     },
     "bicycle": {
-      "f1_at_default": 0.407,
-      "f1_at_thr": 0.417
+      "f1_at_default": 0.419,
+      "f1_at_thr": 0.433
     },
     "car": {
-      "f1_at_default": 0.821,
-      "f1_at_thr": 0.856
+      "f1_at_default": 0.807,
+      "f1_at_thr": 0.84
     },
     "person": {
-      "f1_at_default": 0.826,
-      "f1_at_thr": 0.848
+      "f1_at_default": 0.821,
+      "f1_at_thr": 0.843
     },
     "sign": {
-      "f1_at_default": 0.419,
-      "f1_at_thr": 0.426
+      "f1_at_default": 0.43,
+      "f1_at_thr": 0.431
     },
     "goods": {
-      "f1_at_default": 0.213,
-      "f1_at_thr": 0.237
+      "f1_at_default": 0.286,
+      "f1_at_thr": 0.298
     },
     "cone": {
-      "f1_at_default": 0.723,
-      "f1_at_thr": 0.729
+      "f1_at_default": 0.736,
+      "f1_at_thr": 0.733
     },
     "trash_bin": {
-      "f1_at_default": 0.356,
-      "f1_at_thr": 0.362
+      "f1_at_default": 0.404,
+      "f1_at_thr": 0.428
     },
     "barrier": {
-      "f1_at_default": 0.237,
-      "f1_at_thr": 0.26
+      "f1_at_default": 0.288,
+      "f1_at_thr": 0.294
     },
     "stall": {
       "f1_at_default": 0.507,
-      "f1_at_thr": 0.512
+      "f1_at_thr": 0.514
+    },
+    "stairs": {
+      "f1_at_default": 0.414,
+      "f1_at_thr": 0.418
     }
   },
   "test": {
     "motorcycle": {
       "at_default": {
-        "precision": 0.641,
-        "recall": 0.871,
-        "f1": 0.738
+        "precision": 0.65,
+        "recall": 0.863,
+        "f1": 0.742
       },
       "at_thr": {
-        "precision": 0.775,
-        "recall": 0.764,
-        "f1": 0.77
+        "precision": 0.799,
+        "recall": 0.744,
+        "f1": 0.771
       }
     },
     "bicycle": {
       "at_default": {
-        "precision": 0.591,
-        "recall": 0.577,
-        "f1": 0.584
+        "precision": 0.599,
+        "recall": 0.594,
+        "f1": 0.597
       },
       "at_thr": {
-        "precision": 0.644,
-        "recall": 0.563,
-        "f1": 0.601
+        "precision": 0.746,
+        "recall": 0.536,
+        "f1": 0.624
       }
     },
     "car": {
       "at_default": {
-        "precision": 0.751,
-        "recall": 0.794,
-        "f1": 0.772
+        "precision": 0.759,
+        "recall": 0.796,
+        "f1": 0.777
       },
       "at_thr": {
-        "precision": 0.904,
-        "recall": 0.683,
-        "f1": 0.778
+        "precision": 0.921,
+        "recall": 0.658,
+        "f1": 0.768
       }
     },
     "person": {
       "at_default": {
-        "precision": 0.738,
-        "recall": 0.888,
-        "f1": 0.806
+        "precision": 0.729,
+        "recall": 0.882,
+        "f1": 0.798
       },
       "at_thr": {
-        "precision": 0.843,
-        "recall": 0.839,
-        "f1": 0.841
+        "precision": 0.839,
+        "recall": 0.824,
+        "f1": 0.831
       }
     },
     "sign": {
       "at_default": {
-        "precision": 0.502,
-        "recall": 0.347,
-        "f1": 0.411
+        "precision": 0.496,
+        "recall": 0.388,
+        "f1": 0.435
       },
       "at_thr": {
-        "precision": 0.456,
-        "recall": 0.384,
-        "f1": 0.417
+        "precision": 0.489,
+        "recall": 0.396,
+        "f1": 0.438
       }
     },
     "goods": {
       "at_default": {
-        "precision": 0.381,
-        "recall": 0.167,
-        "f1": 0.232
+        "precision": 0.358,
+        "recall": 0.165,
+        "f1": 0.226
       },
       "at_thr": {
-        "precision": 0.328,
-        "recall": 0.185,
-        "f1": 0.237
+        "precision": 0.348,
+        "recall": 0.176,
+        "f1": 0.234
       }
     },
     "cone": {
       "at_default": {
-        "precision": 0.743,
+        "precision": 0.737,
         "recall": 0.701,
-        "f1": 0.721
+        "f1": 0.718
       },
       "at_thr": {
-        "precision": 0.695,
+        "precision": 0.708,
         "recall": 0.728,
-        "f1": 0.711
+        "f1": 0.718
       }
     },
     "trash_bin": {
       "at_default": {
-        "precision": 0.405,
-        "recall": 0.273,
-        "f1": 0.327
+        "precision": 0.372,
+        "recall": 0.277,
+        "f1": 0.318
       },
       "at_thr": {
-        "precision": 0.391,
-        "recall": 0.305,
-        "f1": 0.343
+        "precision": 0.338,
+        "recall": 0.288,
+        "f1": 0.311
       }
     },
     "barrier": {
       "at_default": {
-        "precision": 0.382,
-        "recall": 0.065,
-        "f1": 0.111
+        "precision": 0.416,
+        "recall": 0.116,
+        "f1": 0.181
       },
       "at_thr": {
-        "precision": 0.357,
-        "recall": 0.094,
-        "f1": 0.149
+        "precision": 0.381,
+        "recall": 0.145,
+        "f1": 0.21
       }
     },
     "stall": {
       "at_default": {
-        "precision": 0.482,
-        "recall": 0.354,
-        "f1": 0.409
+        "precision": 0.495,
+        "recall": 0.381,
+        "f1": 0.431
       },
       "at_thr": {
-        "precision": 0.562,
-        "recall": 0.335,
-        "f1": 0.42
+        "precision": 0.575,
+        "recall": 0.333,
+        "f1": 0.422
+      }
+    },
+    "stairs": {
+      "at_default": {
+        "precision": 0.542,
+        "recall": 0.196,
+        "f1": 0.288
+      },
+      "at_thr": {
+        "precision": 0.627,
+        "recall": 0.187,
+        "f1": 0.288
       }
     }
   },
   "method": "val 集 F1 最高（曲線移動平均、限 0.15～0.7）；test 只回報",
   "test_mean_f1": {
-    "at_default": 0.511,
-    "at_thr": 0.527
+    "at_default": 0.501,
+    "at_thr": 0.51
   }
 }
